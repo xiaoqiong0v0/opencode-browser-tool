@@ -38,6 +38,22 @@
 | 拖拽拦截事件投递与会话 | `DRAG_SUBS: Mutex<Vec<(id, tab, Sender)>>`；`WindowsHost` 的 active/intercept 状态（单次命令局部） | `Mutex`；订阅先于 `setInterceptDrags(true)`；cleanup/RAII 取消订阅；关闭 tab 清理 | 同 tab 事件只投递给该会话；会话固定 page label；异常/panic 也 cleanup 并释放按键 | `rust/src/capture.rs:drag_subscribe/dispatch_drag_intercepted/release`；`rust/src/control/drag.rs:run_actions/run_drag` |
 | 看门狗周期探测（20261204） | `commands`（每 sid 环形 8 条）、`failsByInstance`、`warnedInstances`、定时器句柄 | 单线程事件循环；同一时刻只保留一个调度定时器（递归 `setTimeout`，`timer` 非空不重排）；探测 `try/catch` 吞异常视为失败；`stopWatchdog` 幂等；**启动中（`isStarting`）的实例不探测、不计数**，避免启动结束后带累积计数误杀；日志侧的 `last=` 输出前脱敏（`--value`/`--script`/`--token`/`--password` 只留参数名）并截断（单条 80 / 总量 400 字符），`recordCommand` 仍存原文 | 每轮按快照依次探测；同一实例连续 2 次失败才 `markInstanceDead`；附着实例仅告警一次、不 kill；探测只读，**但判定死亡后会写注册表**（`markInstanceDead`），回收走既有「注册项仍指向该实例才删」保护；**`stopWatchdog` 不取消进行中的探测**（tick 在 `finally` 才停调度），故卸载阶段 `closeAllSessions` 可能与在途 tick 的 `markInstanceDead` 并发——两者都只是删注册项/关会话，不会重建实例，下次工具调用自然重开 | `src/watchdog.ts:startWatchdog/pollOnce/stopWatchdog`；`client.ts:listInstances/markInstanceDead/closeAllSessions`；调用点 `index.ts:startWatchdog` / `dispose` |
 
+## 2.0（Electron / Chromium）并发交互点
+
+> 本节是 2.0 目标架构的并发契约；落地后把「位置」补成 `文件:函数`。与上表冲突时，2.0 引擎/视图相关条目以本节为准。分层边界见 [architecture.md](./architecture.md)。
+
+| 交互点 | 共享状态 | 保护手段 | 顺序契约 | 位置 |
+| --- | --- | --- | --- | --- |
+| 主进程 ↔ 视图 IPC（窗口壳） | 主进程 `viewRegistry`（viewId → WebContents/可见性/模式）；渲染进程仅持有本地展示状态 | 全部窗口操作回主进程单事件循环；同一 viewId 的创建/显示/销毁按队列串行；渲染进程不得直接改主进程业务状态 | 创建 → 加载 → 挂 preload → show；hide/destroy 先拒绝该视图在途请求再释放；窗口壳 IPC 只做窗口控制，不承载命令语义 | `electron/main:view-registry` / `electron/ui:preload` |
+| Driver 请求与取消 | 每 target 的 `inFlight: Map<commandId, Pending>`；有状态输入序列队列 | CDP 命令带 id；同一 target 的输入序列 FIFO，读操作可并发；每个请求带超时 + 取消信号；取消后清理按键/鼠标/触摸/拖拽状态 | 请求发出 → 收到结果或超时/取消 → 从 `inFlight` 移除；会话关闭时以 `session_closed` 拒绝全部在途请求；不允许只断 HTTP 连接而留下 CDP 调用 | `electron/driver:command-bus` |
+| 有状态输入（拖拽/触摸/按键） | 当前按下的键、鼠标按钮、触摸点集、活动拖拽会话 | Ops 对同一会话的状态序列串行化；Driver 内 `RunGuard`/`finally` 释放；异常/取消也清理 | press 前不能 move/scroll/release；触摸点集必须以 `up` 收尾；拖拽拦截关闭后才允许下一条输入序列；无跨命令状态 | `electron/ops:input-session` / `electron/driver:input` |
+| 视图 API 请求（面板/覆盖层） | 面板/覆盖层各自的请求 id、令牌缓存、展示状态 | 每个 renderer 单事件循环；请求按 id 递增打标；只采纳最新请求的响应；慢响应直接丢弃 | 面板先显示再请求；覆盖层先命中测试再提交草稿；同一动作的响应不得覆盖更新后的状态；令牌只经 preload 获取并缓存 | `electron/transport:view-api` / `frontend/src` |
+| 会话关闭与回收 | `instances`、`starting`、`closedSids`、在途 Driver 请求、下载历史脏标记 | 关闭状态机；启动链完成后自查 `closedSids` 并自毁；不自动重开；目录操作做 containment | 标记关闭 → 停接新请求 → 取消在途 → flush 下载历史 → 关视图 → 释放 profile → （仅会话删除）删目录；失败重试不阻塞进程退出 | `electron/main:session-lifecycle` / `src/client.ts:closeSession` |
+| 下载队列与历史持久化 | 全局下载记录表、当前目录、`next_id`、历史 `rev`/`saved_rev`/防抖定时器 | 单写者；记录与历史同一临界区；终态 sticky；原子写（临时文件 + rename）；进行中不淘汰 | begin 算唯一名 → 登记 → 返回路径；progress → terminal 单向；取消优先于采集层回调；变更 `rev += 1` 后静默足够久才写，退出强制 flush | `electron/driver:downloads` / `electron/ops:download-history` |
+| 通知投递与 drain | 插件 `NOTIFY_TX` 队列；`drainingSid` 集合 | 单线程 FIFO worker；同 sid 重入直接返回；重试有上限；失败只记日志 | 通知按入队顺序投递；先写完 HTTP 200 再回调 drain；同一 sid 串行 drain；不因 drain 触发 spawn | `src/notify-server.ts:startNotifyServer` / `src/index.ts:drainAnnotate` |
+| 页面事件归属 | 每 tab 的当前 URL/标题/phase；Electron 主进程事件订阅 | 事件回主进程后按 `WebContents` 身份映射到 tab；不阻塞主进程；高频事件合并/丢弃有上限 | 导航开始 → 更新地址；加载完成 → 更新真实 URL/标题；`did-fail-load` 不覆盖为成功；关闭 tab 先解绑事件再释放 | `electron/main:tab-events` / `electron/driver:events` |
+| 看门狗探测与会话回收 | `commands` 环形缓冲、失败计数、告警集合、定时器句柄 | 单线程调度；同一时刻只保留一个定时器；探测 try/catch 视为失败；启动中实例跳过 | 每轮按快照探测；连续失败达到阈值才标记死亡；判定死亡后只删注册项/关会话，不重建；停止看门狗不取消在途探测 | `src/watchdog.ts:startWatchdog/pollOnce` / `src/client.ts:markInstanceDead` |
+
 ## 已知边角（有意保留）
 
 - `startNotifyServer` 的幂等靠 `server && port` 置位，而置位发生在 `listen` 回调里：**settle 之前的并发调用会各建一个监听**（各自占一个随机端口）。现状调用点唯一（插件加载时 `setupAnnotateDelivery` 调一次），故未加 in-flight 去重；若将来出现多处调用，需按 binary 下载的做法共享同一个 Promise。

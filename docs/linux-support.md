@@ -1,6 +1,8 @@
-# Linux 支持说明（独立变更文档）
+# Linux 支持说明（1.x 档案）
 
-> 本文档记录 V5 架构在 **Linux** 上的适配结论与约定。原始架构文档 `v5-tauri-architecture.md` 不改，变更在此独立说明。
+> **1.x 档案（Tauri/WebKitGTK）**：2.0 起唯一引擎为 Electron/Chromium，本文的 WebKitGTK 布局/透明/截图/输入细节仅用于迁移对照，**不是 2.0 契约**；2.0 以 [architecture.md](./architecture.md) 与 [implementation.md](./implementation.md) 为准。
+>
+> 本文档记录迁移前 V5 架构在 **Linux** 上的适配结论与约定；原始架构文档已由 `architecture.md` 取代（历史见 git）。
 > 状态：Linux 主路径已在 **WSLg（Kali）** 上实测通过；真实 Linux 桌面（GNOME/KDE）未实测；macOS 未实现。
 
 ## 1. 现状总览

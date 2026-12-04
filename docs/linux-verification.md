@@ -1,6 +1,8 @@
-# Kali(Linux)可信输入复验清单
+# Kali(Linux)可信输入复验清单（1.x 档案）
 
-> 目的：在**真实 Linux 桌面**（GNOME/KDE，Wayland 或 X11）上复验 Linux 侧的可信输入与降级策略。
+> **1.x 档案（Tauri/WebKitGTK）**：2.0 起唯一引擎为 Electron/Chromium，本清单的 GDK/WebKitGTK 输入路径已废弃，仅用于迁移对照；2.0 验证口径见 [implementation.md](./implementation.md) §8 与 [architecture.md](./architecture.md)。
+>
+> 目的：在**真实 Linux 桌面**（GNOME/KDE，Wayland 或 X11）上复验迁移前 Linux 侧的可信输入与降级策略。
 > 平台能力与降级规则见 `linux-support.md` §7；GDK `gdk_event_put` 机制与 WSLg 实测结论见 `linux-support.md` §7.2。
 > 所有命令可直接照抄，只有 `<PORT>`、路径与发行版名需按环境替换。
 > 一键复验：`bash tests/manual/verify-linux.sh`（自动构建+起实例+跑 15 项+打印 PASS/FAIL 报告；`--keep` 保留实例，`--no-build` 跳过构建）

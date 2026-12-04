@@ -3,6 +3,8 @@
 opencode 插件：Tauri 多 Webview 浏览器外壳 + 零注入视觉元素选取面板。对外只注册 **2 个工具**：`bt_cli`（命令行式分发器，内含 **52 条**浏览器自动化命令）与 `bt_set_media_mode`（摄像头/麦克风真伪切换），见下文「工具」。
 
 > 架构演进：V1-V3 使用 Playwright 注入式面板（存在弹框类元素无法批注的问题）；V4 改为 Rust Shell + 原始调试协议；V5 迁移到 Tauri 2 多 Webview（跨平台）。
+>
+> **2.0 目标架构**：Electron / Chromium 单引擎，见 [docs/architecture.md](./docs/architecture.md) 与 [ADR-0001](./docs/adr/0001-electron-runtime.md)。本 README 的安装/二进制获取段落描述**现有发布版**，2.0 代码落地后随发布流程同步。
 
 ## 安装
 
@@ -514,8 +516,10 @@ cd .. && npm run build
 
 ## 文档
 
-- [docs/v5-tauri-architecture.md](./docs/v5-tauri-architecture.md) — V5 当前架构
-- [docs/implementation.md](./docs/implementation.md) — 实施状态与关键经验
-- [docs/linux-support.md](./docs/linux-support.md) — Linux 适配、硬性约定，及 §7「平台能力与降级策略」（可信通道/降级矩阵）
-- [docs/linux-verification.md](./docs/linux-verification.md) — Kali/Linux 可信输入复验清单（含 `tests/manual/verify-linux.sh` 一键 15 项）
+- [docs/architecture.md](./docs/architecture.md) — **2.0 架构契约**（Electron/Chromium 单引擎、五层边界、可检查规则）
+- [docs/adr/0001-electron-runtime.md](./docs/adr/0001-electron-runtime.md) — ADR-0001：运行时选型、备选方案与回退
+- [docs/implementation.md](./docs/implementation.md) — 2.0 实现说明（会话隔离、Transport、Ops、Driver、UI、分发）
+- [docs/ASYNC.md](./docs/ASYNC.md) — 异步/并发交互点清单
+- [docs/linux-support.md](./docs/linux-support.md) — 1.x 档案（Tauri/WebKitGTK），仅迁移对照
+- [docs/linux-verification.md](./docs/linux-verification.md) — 1.x 档案（Tauri/WebKitGTK），仅迁移对照
 - [docs/README.md](./docs/README.md) — docs 索引
