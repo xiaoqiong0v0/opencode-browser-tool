@@ -36,6 +36,8 @@
 
 | 触摸仿真缓存 | `TOUCH_ENABLED: Mutex<EmulationCache>`（page label 集合） | `Mutex`；同页 `mark` 幂等；页面 Load / 关闭时 `invalidate` | 每次触摸 dispatch 前 ensure；导航/重建后下次触摸重新启用；并发首次触摸同页可能重复调用 enable（本身幂等） | `rust/src/control/touch.rs:ensure_emulation/invalidate_emulation`；`rust/src/capture.rs` LoadEvent/release |
 | 拖拽拦截事件投递与会话 | `DRAG_SUBS: Mutex<Vec<(id, tab, Sender)>>`；`WindowsHost` 的 active/intercept 状态（单次命令局部） | `Mutex`；订阅先于 `setInterceptDrags(true)`；cleanup/RAII 取消订阅；关闭 tab 清理 | 同 tab 事件只投递给该会话；会话固定 page label；异常/panic 也 cleanup 并释放按键 | `rust/src/capture.rs:drag_subscribe/dispatch_drag_intercepted/release`；`rust/src/control/drag.rs:run_actions/run_drag` |
+| 看门狗周期探测（20261204） | `commands`（每 sid 环形 8 条）、`failsByInstance`、`warnedInstances`、定时器句柄 | 单线程事件循环；同一时刻只保留一个调度定时器（递归 `setTimeout`，`timer` 非空不重排）；探测 `try/catch` 吞异常视为失败；`stopWatchdog` 幂等；**启动中（`isStarting`）的实例不探测、不计数**，避免启动结束后带累积计数误杀；日志侧的 `last=` 输出前脱敏（`--value`/`--script`/`--token`/`--password` 只留参数名）并截断（单条 80 / 总量 400 字符），`recordCommand` 仍存原文 | 每轮按快照依次探测；同一实例连续 2 次失败才 `markInstanceDead`；附着实例仅告警一次、不 kill；探测只读，**但判定死亡后会写注册表**（`markInstanceDead`），回收走既有「注册项仍指向该实例才删」保护；**`stopWatchdog` 不取消进行中的探测**（tick 在 `finally` 才停调度），故卸载阶段 `closeAllSessions` 可能与在途 tick 的 `markInstanceDead` 并发——两者都只是删注册项/关会话，不会重建实例，下次工具调用自然重开 | `src/watchdog.ts:startWatchdog/pollOnce/stopWatchdog`；`client.ts:listInstances/markInstanceDead/closeAllSessions`；调用点 `index.ts:startWatchdog` / `dispose` |
+
 ## 已知边角（有意保留）
 
 - `startNotifyServer` 的幂等靠 `server && port` 置位，而置位发生在 `listen` 回调里：**settle 之前的并发调用会各建一个监听**（各自占一个随机端口）。现状调用点唯一（插件加载时 `setupAnnotateDelivery` 调一次），故未加 in-flight 去重；若将来出现多处调用，需按 binary 下载的做法共享同一个 Promise。

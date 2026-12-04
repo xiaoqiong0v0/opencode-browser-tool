@@ -107,6 +107,14 @@
 - **插件卸载**:`dispose` 钩子 → `closeAllSessions()`(`client.ts:591`,`index.ts:504-505`)。注意卸载/进程退出只关实例,**不清 `sessionTree` 缓存**(进程级状态随进程结束一起消失)。
 - **未做**(可选后续):idle TTL 回收(会话长时间无操作后自动关浏览器)。
 
+### 卡死自动恢复（watchdog）
+
+- 插件初始化时 `startWatchdog()`（`index.ts` 的插件主体），`dispose` 时 `stopWatchdog()`（幂等）。
+- 每 15s 对注册表中的实例做一次只读探测（`probeStatus(2000, sid)`，任何异常一律视为失败）；同一实例**连续 2 次**失败才判定不可用，避免单次抖动误杀。
+- 判定后：用共享 logger 记录 `[watchdog] instance unresponsive pid=… port=… fails=… last=…`（`last` 为该 sid 最近 8 条命令，环形缓冲仅内存，`bt_cli` 执行前写入），随后调用既有 `markInstanceDead(sid, inst)` 回收；下次 `bt_cli` 调用按现有 reopen 逻辑自然重开。
+- 附着模式（`inst.attach`）只记录一次告警、不 kill；`startingSid` 中的实例跳过。正常存活零日志。
+- `BT_WATCHDOG=off` 关闭；定时器递归调度并 `unref()`，不阻塞插件进程退出。
+
 ### 关闭态与并发去重状态位
 
 - `closedSids`(`client.ts:127`,`Set<string>`):已请求关闭的会话。**置位只有两处**——`closeSession`(`:566`)与 `callApi` 的连接层错误分支(`:858`,同时调 `markInstanceDead` `:856`);`markInstanceDead` 本身(`:800-807`)只摘注册表句柄/清 attach 记录/终止自己的 PID,**不置位**。清除有 `clearClosedState`(`:607`,会话删除时用)、`openWindow`(`:617`、完成后 `:634`)、以及 `ensureInstance(s,{allowClosed:true})`(`:476`)。**启动链竞态**:spawn 期间若被 close,启动链完成后自查 `closedSids` 并自毁刚起的进程(`:467-469`),且**不删**该标记(用户已表达关闭意图)。

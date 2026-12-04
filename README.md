@@ -459,6 +459,13 @@ proj (1)
 - **删除会话**：删**子会话**只清该 sid 的关闭标记 / 附着记录，**不关根实例、不删根数据目录**（与根共用一份）；删**根会话 / 无父会话 / 私有会话**时才回收实例与数据目录。
 - 例外：附着模式（`BT_SHELL_URL` / `BT_SHELL_PORT`）连接外部单例 shell，放弃会话隔离。
 
+## 卡死自动恢复（watchdog）
+
+插件每 15s 对每个已注册 bt-shell 实例做一次 2s 超时的只读探测；同一实例**连续 2 次**失败才判定卡死：用共享日志记录 `[watchdog] instance unresponsive pid=… port=… fails=… last=…`（`last` 为该会话最近 8 条 `bt_cli` 命令），并回收该实例；下次 `bt_cli` 调用按现有逻辑自然重开，无需手动杀进程。
+
+- 附着模式（`BT_SHELL_URL` / `BT_SHELL_PORT` 连接的外部 shell）只告警、不杀；启动中的实例跳过。
+- 正常存活不打日志；`BT_WATCHDOG=off` 可关闭（默认开启）。
+
 ## 发布
 
 版本规则见上文「版本与产物策略」：**动了 Rust / 发新 exe 才升中间位（minor）**，纯插件改动只升末位（patch）；**二进制资产只挂在 `x.Y.0` 的 Release 上**（插件 patch 版本由自身版本推导二进制 tag）。

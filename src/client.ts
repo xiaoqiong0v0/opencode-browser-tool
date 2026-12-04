@@ -105,7 +105,7 @@ function requireAttachToken(): string {
 }
 
 /** 一个会话的 shell 实例(进程 + 端点 + 就绪态) */
-interface ShellInstance {
+export interface ShellInstance {
   /** opencode 会话 id(注册表键;附着模式下为首次请求的 sid) */
   sid: string;
   /** 子进程句柄(附着模式恒 null —— 外部进程不归插件管) */
@@ -214,6 +214,24 @@ export function isRunning(sid?: string): boolean {
   }
   for (const inst of sessions.values()) if (inst.ready) return true;
   return !!attachInstance?.ready;
+}
+
+/**
+ * 只读实例快照(看门狗/诊断用):返回注册表里的 `{sid, inst}`。
+ * 附着实例会被多个 sid 引用,这里按实例去重,只返回一次。调用方不得修改 inst。
+ */
+export function listInstances(): Array<{ sid: string; inst: ShellInstance }> {
+  const out: Array<{ sid: string; inst: ShellInstance }> = [];
+  const seen = new Set<ShellInstance>();
+  for (const [sid, inst] of sessions) {
+    if (seen.has(inst)) continue;
+    seen.add(inst);
+    out.push({ sid, inst });
+  }
+  if (attachInstance && !seen.has(attachInstance)) {
+    out.push({ sid: attachInstance.sid, inst: attachInstance });
+  }
+  return out;
 }
 
 /**
@@ -817,7 +835,7 @@ export function isConnectionError(e: unknown): boolean {
 }
 
 /** 把一个已死实例从注册表摘除并回收残留句柄(只按该实例自己的句柄/PID,绝不按名) */
-async function markInstanceDead(sid: string, inst: ShellInstance): Promise<void> {
+export async function markInstanceDead(sid: string, inst: ShellInstance): Promise<void> {
   // 只在注册项仍指向该实例时删除(避免误删之后由 open_window 重新注册的新实例)
   if (sessions.get(sid) === inst) sessions.delete(sid);
   if (attachInstance === inst) attachInstance = null;

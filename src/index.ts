@@ -17,6 +17,7 @@ import {
 } from "./client.js";
 import { startNotifyServer } from "./notify-server.js";
 import { startDownload, getBinaryStatus, describeBinaryStatus } from "./binary.js";
+import { startWatchdog, stopWatchdog, recordCommand, forgetCommands } from "./watchdog.js";
 import { sanitizeForModel } from "./util/sanitize.js";
 import { fileResolutionMode } from "./util/file-resolver.js";
 import {
@@ -937,6 +938,9 @@ export const opencodeBrowserTool: Plugin = async ({ client, worktree, directory 
     // 事件驱动投递:插件本地监听 shell 通知(推送式,替代轮询)
     setupAnnotateDelivery(client);
 
+    // 卡死自动恢复:周期只读探测,连续失败记录现场并回收实例(下次调用自然重开)
+    startWatchdog();
+
     return {
       event: async ({ event }) => {
         // 缓存最近会话 id:这是投递批注最可靠的 sessionID 来源
@@ -951,6 +955,7 @@ export const opencodeBrowserTool: Plugin = async ({ client, worktree, directory 
             const key = await browserKeyOf(delId);
             sessionCache.clearIf(delId);
             sessionTree.forget(delId);
+            forgetCommands(delId);
             if (key === delId) {
               // 根会话 / 无父会话 / 私有会话:回收它自己的实例与数据目录
               await closeSession(delId);
@@ -1058,6 +1063,8 @@ export const opencodeBrowserTool: Plugin = async ({ client, worktree, directory 
               // 透传归并后的会话 key(会话隔离 + 子会话归并):后续 sidOf/sidArgs 优先用它
               setAppDirectory(context?.directory || "");
               params._sessionId = browserSid;
+              // 看门狗留证:执行前记录命令原文(每 sid 最近 8 条,仅内存)
+              recordCommand(browserSid, raw);
               try {
                 return await def.run(params, positionals);
               } catch (e: any) {
@@ -1085,8 +1092,9 @@ export const opencodeBrowserTool: Plugin = async ({ client, worktree, directory 
         },
         config.disabledTools,
       ),
-      // 插件卸载/进程退出:优雅关闭全部会话实例(按注册表 PID,绝不按名;附着模式不动外部进程)
+      // 插件卸载/进程退出:先停看门狗再优雅关闭全部会话实例(按注册表 PID,绝不按名;附着模式不动外部进程)
       dispose: async () => {
+        stopWatchdog();
         await closeAllSessions();
       },
     };
