@@ -1,4 +1,4 @@
-import type { EvalOptions, Json } from "../shared/types.js";
+import type { EvalOptions, Json, StringMap } from "../shared/types.js";
 import type { CommandBus } from "./cdp.js";
 
 interface ExceptionDetails {
@@ -39,16 +39,36 @@ export async function evaluateScript(
   script: string,
   options: EvalOptions = {},
 ): Promise<Json> {
-  const response = await bus.send<EvaluateResponse>(
-    "Runtime.evaluate",
-    {
-      expression: script,
-      awaitPromise: options.awaitPromise ?? true,
-      returnByValue: options.returnByValue ?? true,
-      userGesture: options.userGesture ?? true,
-    },
-    { timeoutMs: options.timeoutMs, signal: options.signal },
-  );
+  return evaluateWith(bus, script, options, undefined);
+}
+
+/** 在指定执行上下文（子 frame）内执行脚本；其余口径与 `evaluateScript` 一致。 */
+export async function evaluateScriptInContext(
+  bus: CommandBus,
+  script: string,
+  contextId: number,
+  options: EvalOptions = {},
+): Promise<Json> {
+  return evaluateWith(bus, script, options, contextId);
+}
+
+async function evaluateWith(
+  bus: CommandBus,
+  script: string,
+  options: EvalOptions,
+  contextId: number | undefined,
+): Promise<Json> {
+  const params: StringMap = {
+    expression: script,
+    awaitPromise: options.awaitPromise ?? true,
+    returnByValue: options.returnByValue ?? true,
+    userGesture: options.userGesture ?? true,
+  };
+  if (contextId !== undefined) params.contextId = contextId;
+  const response = await bus.send<EvaluateResponse>("Runtime.evaluate", params, {
+    timeoutMs: options.timeoutMs,
+    signal: options.signal,
+  });
   if (response.exceptionDetails) {
     throw new Error(exceptionText(response.exceptionDetails));
   }

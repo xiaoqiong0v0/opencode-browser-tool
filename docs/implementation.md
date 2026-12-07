@@ -273,6 +273,21 @@ task 子代理也是会话。直接用子会话 id 作路由键会多开窗口�
 
 **历史写入**：变更计数 + 防抖；后台线程定期检查，静默足够久才写；持续进度刷新时按上限兜底；退出强制 flush；临时文件 + rename，进程被杀不留半截 JSON。
 
+### 4.10 P2 第一批（输入类命令）落地状态
+
+已落地：`fill` / `clear` / `select` / `hover` / `press-key` / `type` / `scroll` / `scroll-to-element` / `element-state` / `dropdown-options` / `iframe-click` / `iframe-fill` / `visible-html` / `upload-file` / `accessibility` / `wait-for-selector`。语义沿用 1.x，引擎侧换成 Electron 原语。
+
+| 项 | 口径 |
+| --- | --- |
+| 文本/按键 | `<webview>` 下 CDP `Input.insertText` / `Input.dispatchKeyEvent` 实测无效（`activeElement` 已指向目标、`document.hasFocus()` 为 true 也不落字），改用 `webContents.insertText` / `webContents.sendInputEvent`（keyDown → char → keyUp，`char` 是否带上由键定义决定） |
+| 鼠标/滚轮 | 仍走 CDP `Input.dispatchMouseEvent`（含 `mouseWheel`）；实测正常 |
+| 焦点 | 不做焦点仿真（不注入模拟 focus 的补丁、不依赖窗口前台）；文本/按键因此不受窗口焦点影响 |
+| iframe | 子 frame 用 `Page.createIsolatedWorld` + 隔离世界上下文求值；主世界滚动只是尽力而为，iframe 是否存在以 `frames.resolve` 为准（缺失时透出它的 `iframe not found` 文案） |
+| 坐标 | 子 frame 内取可见中心 + `elementFromPoint` 命中测试，换算到顶层视口坐标后发鼠标事件；被遮挡则在发事件前报错 |
+| 验证 | `npm run test:ops`（假 Driver，71 用例）与 `tests/e2e/p2-batch1.mjs`（真 Electron + 真页面，73 断言）双绿；`p1-smoke` 仍绿（35 断言） |
+
+**结论**：`<webview>` 宿主下「键盘/文本走 CDP」这条假设不成立，已在 Driver 层改为 Electron 原生 API；CDP 只保留鼠标/滚轮/截图/evaluate/事件流等实测可用的能力。
+
 ## 5. Driver
 
 Driver 是唯一引擎入口，内部同时封装 CDP 与 Electron 原生会话能力；对外只暴露语义化方法。
@@ -282,7 +297,7 @@ Driver 是唯一引擎入口，内部同时封装 CDP 与 Electron 原生会话�
 | 标签页 | 每标签一个 WebContents；切换不重载；关闭释放页面实例；新窗口请求转新标签并去重 |
 | 鼠标/滚轮 | CDP `Input.dispatchMouseEvent` / `Input.dispatchMouseWheelEvent` |
 | 触摸 | CDP `Emulation.setTouchEmulationEnabled` + `Input.dispatchTouchEvent`；每页一次启用，导航后失效重开 |
-| 键盘/文本 | CDP `Input.dispatchKeyEvent` / `Input.insertText` |
+| 键盘/文本 | Electron 原生 `webContents.sendInputEvent` / `webContents.insertText`（`<webview>` 下 CDP `Input.dispatchKeyEvent` / `Input.insertText` 实测不落页面，见 4.10） |
 | 截图 | CDP `Page.captureScreenshot`；支持 clip 与越界截取；坐标系由 Driver 换算 |
 | evaluate | CDP `Runtime.evaluate`，按值返回；脚本结果统一 JSON 化 |
 | console/network | CDP 事件流；按 tab 归属，转发给 Ops 缓冲 |

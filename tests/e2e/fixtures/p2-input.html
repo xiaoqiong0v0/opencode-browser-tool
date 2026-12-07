@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>P2 Input Fixture</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; }
+    section { margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid #eee; }
+    #hover-zone { width: 160px; height: 60px; background: #ddd; display: flex; align-items: center; justify-content: center; }
+    #hover-zone:hover { background: #4caf50; color: #fff; }
+    #scroll-container { height: 120px; overflow: auto; border: 1px solid #ccc; }
+    #scroll-container .spacer { height: 600px; }
+    #hidden-field { display: none; }
+    #below-fold { margin-top: 1600px; }
+    #hover-state { font-weight: 700; }
+    #frame-cover { position: fixed; inset: 0; display: none; z-index: 9999; background: rgba(0, 0, 0, 0.01); }
+  </style>
+</head>
+<body>
+  <h1>P2 Input Fixture</h1>
+
+  <section>
+    <label>Text: <input id="text" type="text" value="initial" /></label>
+    <label>Area: <textarea id="area">area-initial</textarea></label>
+    <label>Typed: <input id="typed" type="text" value="" /></label>
+    <label>Unicode: <input id="unicode" type="text" value="" /></label>
+    <div id="editor" contenteditable="true" style="border:1px solid #ccc;padding:4px">editable</div>
+  </section>
+
+  <section>
+    <label>Single: <select id="single">
+      <option value="a">Alpha</option>
+      <option value="b">Bravo</option>
+      <option value="c">Charlie</option>
+    </select></label>
+    <label>Multi: <select id="multi" multiple size="3">
+      <option value="x">Xray</option>
+      <option value="y">Yankee</option>
+      <option value="z">Zulu</option>
+    </select></label>
+    <p>change events: <span id="change-count">0</span></p>
+    <p>last change value: <span id="change-value">-</span></p>
+  </section>
+
+  <section>
+    <div id="hover-zone">hover me</div>
+    <p>hover state: <span id="hover-state">idle</span></p>
+    <button id="hover-target" type="button" disabled>disabled button</button>
+    <input id="hidden-field" type="text" value="hidden" />
+  </section>
+
+  <section>
+    <div id="scroll-container">
+      <div class="spacer"></div>
+      <div id="scroll-item">scroll item</div>
+    </div>
+    <p>page scroll y: <span id="page-y">0</span></p>
+  </section>
+
+  <section>
+    <iframe id="frame" srcdoc="<!doctype html><html><body style='margin:0;font-family:system-ui'>
+      <button id='frame-btn' type='button' style='margin:8px;padding:8px 16px'>frame button</button>
+      <button id='frame-disabled' type='button' disabled style='margin:8px;padding:8px 16px'>disabled</button>
+      <input id='frame-field' type='text' value='frame-initial' style='margin:8px' />
+      <p id='frame-count'>0</p>
+      <script>
+        document.getElementById('frame-btn').addEventListener('click', function () {
+          var node = document.getElementById('frame-count');
+          node.textContent = String(Number(node.textContent || '0') + 1);
+        });
+      </script>
+    </body></html>" style="width: 320px; height: 140px; border: 1px solid #ccc"></iframe>
+  </section>
+
+  <section>
+    <label>File: <input id="file" type="file" /></label>
+  </section>
+
+  <section>
+    <div id="ax-root" role="region" aria-label="AX Region">
+      <h2>Accessibility heading</h2>
+      <button id="ax-button" type="button" aria-label="AX Action">AX Action</button>
+      <a href="#ax" id="ax-link">AX Link</a>
+    </div>
+  </section>
+
+  <section>
+    <div id="long">LONG-HTML-START<span class="marker">visible marker</span>LONG-HTML-END</div>
+    <!-- comment-kept -->
+    <script>console.log("p2-console-marker");</script>
+  </section>
+
+  <div id="below-fold">below the fold target</div>
+  <div id="frame-cover"></div>
+
+  <script>
+    var changes = 0;
+    function recordChange(event) {
+      changes += 1;
+      document.getElementById("change-count").textContent = String(changes);
+      document.getElementById("change-value").textContent = event.target.value;
+    }
+    document.getElementById("single").addEventListener("change", recordChange);
+    document.getElementById("multi").addEventListener("change", recordChange);
+    var zone = document.getElementById("hover-zone");
+    zone.addEventListener("mouseenter", function () {
+      document.getElementById("hover-state").textContent = "hovered";
+    });
+    zone.addEventListener("mouseleave", function () {
+      document.getElementById("hover-state").textContent = "idle";
+    });
+    window.addEventListener("scroll", function () {
+      document.getElementById("page-y").textContent = String(Math.round(window.scrollY));
+    });
+  </script>
+</body>
+</html>

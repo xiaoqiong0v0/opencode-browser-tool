@@ -9,6 +9,7 @@ import { registerWindowIpc } from "./main/ipc.js";
 import { Lifecycle } from "./main/lifecycle.js";
 import { createHostWindow } from "./main/window.js";
 import { createOps, type OpsRuntime } from "./ops/index.js";
+import type { UploadRoots } from "./ops/upload.js";
 import { createElectronDriver } from "./driver/index.js";
 import { createNotifier } from "./transport/notify.js";
 import { startTransport, type TransportServer } from "./transport/server.js";
@@ -32,6 +33,20 @@ if (args.userDataDir) {
 }
 
 const staticDir = join(__dirname, "static");
+
+/**
+ * upload_file 的路径边界：工作区 + 本会话插件 tmp。
+ *
+ * - 工作区：插件 spawn 子进程时不传 cwd，沿用 opencode 进程的工作目录（1.x 的
+ *   `getAppDirectory()` 同源）；
+ * - 插件 tmp：`--user-data-dir` 是会话数据目录，其下的 `tmp` 即 1.x 的
+ *   `getSessionTmpDir(sid)`（未传时回落到 Electron 默认 userData/tmp）。
+ */
+function resolveUploadRoots(): UploadRoots {
+  const workspace = process.cwd();
+  const userDataDir = args.userDataDir || app.getPath("userData");
+  return { roots: [workspace, join(userDataDir, "tmp")], baseDir: workspace };
+}
 
 let win: BrowserWindow | null = null;
 let guestRef: WebContents | null = null;
@@ -68,12 +83,15 @@ async function attachGuest(guest: WebContents): Promise<void> {
   try {
     const driver = await createElectronDriver(guest, logger);
     driverRef = driver;
-    opsRuntime = createOps({
-      driver,
-      logger,
-      clock: () => Date.now(),
-      defaultTimeoutMs: 15_000,
-    });
+    opsRuntime = createOps(
+      {
+        driver,
+        logger,
+        clock: () => Date.now(),
+        defaultTimeoutMs: 15_000,
+      },
+      { uploadRoots: resolveUploadRoots() },
+    );
     logger.info("command runtime ready");
   } catch (error) {
     logger.error("attach guest page failed", error);

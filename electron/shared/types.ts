@@ -75,15 +75,43 @@ export interface MouseEventInput {
   modifiers?: number;
 }
 
-/** 键盘事件；P1 只保留接口，命令不在本期注册。 */
-export interface KeyEventInput {
-  type: "keyDown" | "keyUp" | "char";
-  key?: string;
-  code?: string;
-  text?: string;
-  windowsVirtualKeyCode?: number;
-  nativeVirtualKeyCode?: number;
+/** 滚轮事件（视口坐标 + 像素偏移）。 */
+export interface WheelEventInput {
+  x: number;
+  y: number;
+  deltaX: number;
+  deltaY: number;
   modifiers?: number;
+}
+
+/** 可访问性树节点（与 1.x 输出同构：role/name/value/children）。 */
+export interface AxNode {
+  role: string;
+  name?: string;
+  value?: string;
+  children?: AxNode[];
+}
+
+/** 可访问性树查询参数；selector 为空表示整页。 */
+export interface AxOptions {
+  selector?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+/** 文件输入挂载参数。 */
+export interface FileInputOptions {
+  selector: string;
+  files: string[];
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+/** 子 frame 句柄：frameId + 内容原点（顶层视口坐标）。 */
+export interface FrameOrigin {
+  frameId: string;
+  originX: number;
+  originY: number;
 }
 
 /** 导航结果。 */
@@ -121,22 +149,57 @@ export interface DriverEventSource {
 /** 输入原语。 */
 export interface InputDriver {
   mouse(event: MouseEventInput): Promise<void>;
+  wheel(event: WheelEventInput): Promise<void>;
   insertText(text: string): Promise<void>;
-  key(event: KeyEventInput): Promise<void>;
+  /** 按键名注入一次按下+抬起；无法识别的键名抛错。modifiers 为 CDP 位掩码。 */
+  pressKey(name: string, modifiers?: number): Promise<void>;
 }
+
+/** 修饰键位掩码（与 CDP `modifiers` 同口径）。 */
+export const MOD_ALT = 1;
+export const MOD_CTRL = 2;
+export const MOD_META = 4;
+export const MOD_SHIFT = 8;
 
 /** 视口原语。 */
 export interface ViewportDriver {
   info(): Promise<ViewportInfo>;
 }
 
-/** 目标（P1 只有页面本身，一个 target）。 */
+/** 扁平 frame 信息（含主 frame）。 */
+export interface FrameInfo {
+  frameId: string;
+  parentId?: string;
+  url: string;
+  name?: string;
+}
+
+/** frame 上下文原语：进入子 frame 执行、解析 iframe 选择器。 */
+export interface FrameDriver {
+  list(opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<FrameInfo[]>;
+  /**
+   * 按 iframe 选择器（在主文档内求值）解析子 frame，
+   * 并返回其内容盒原点（顶层视口坐标）。
+   */
+  resolve(selector: string, opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<FrameOrigin>;
+  evaluate(frameId: string, script: string, opts?: EvalOptions): Promise<Json>;
+}
+
+/** 文件输入原语。 */
+export interface FileDriver {
+  setInputFiles(opts: FileInputOptions): Promise<void>;
+}
+
+/** 目标（页面本身 + 子 frame）。 */
 export interface TargetDriver {
   input: InputDriver;
   viewport: ViewportDriver;
+  frames: FrameDriver;
+  files: FileDriver;
   evaluate(script: string, opts?: EvalOptions): Promise<Json>;
   screenshot(opts?: ScreenshotOptions): Promise<Uint8Array>;
   navigate(url: string, opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<NavigateResult>;
+  accessibility(opts?: AxOptions): Promise<AxNode>;
 }
 
 /** Driver 唯一引擎入口。 */
@@ -164,7 +227,7 @@ export interface OpsContext {
   defaultTimeoutMs: number;
 }
 
-/** P1 注册的六条命令（Tool 层命令名与 Ops 入口共用）。 */
+/** Ops 已注册命令（Tool 层命令名与 Ops 入口共用）。P2 第一批追加 16 条。 */
 export const OPS_COMMANDS = [
   "navigate",
   "screenshot",
@@ -172,6 +235,22 @@ export const OPS_COMMANDS = [
   "click",
   "visible-text",
   "console-logs",
+  "fill",
+  "clear",
+  "select",
+  "hover",
+  "press-key",
+  "type",
+  "scroll",
+  "scroll-to-element",
+  "element-state",
+  "dropdown-options",
+  "iframe-click",
+  "iframe-fill",
+  "visible-html",
+  "upload-file",
+  "accessibility",
+  "wait-for-selector",
 ] as const;
 
 export type OpsCommand = (typeof OPS_COMMANDS)[number];

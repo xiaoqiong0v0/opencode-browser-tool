@@ -15,7 +15,7 @@ export interface RouterContext {
   execute(command: OpsCommand, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
 }
 
-/** 路径 → Ops 命令；只注册 P1 六条。 */
+/** 路径 → Ops 命令；P1 六条 + P2 第一批十六条。 */
 const COMMAND_ROUTES: Record<string, OpsCommand> = {
   "/api/navigate": "navigate",
   "/api/screenshot": "screenshot",
@@ -23,6 +23,22 @@ const COMMAND_ROUTES: Record<string, OpsCommand> = {
   "/api/click": "click",
   "/api/visible-text": "visible-text",
   "/api/console-logs": "console-logs",
+  "/api/fill": "fill",
+  "/api/clear": "clear",
+  "/api/select": "select",
+  "/api/hover": "hover",
+  "/api/press-key": "press-key",
+  "/api/type": "type",
+  "/api/scroll": "scroll",
+  "/api/scroll-to-element": "scroll-to-element",
+  "/api/element-state": "element-state",
+  "/api/dropdown-options": "dropdown-options",
+  "/api/iframe-click": "iframe-click",
+  "/api/iframe-fill": "iframe-fill",
+  "/api/visible-html": "visible-html",
+  "/api/upload-file": "upload-file",
+  "/api/accessibility": "accessibility",
+  "/api/wait-for-selector": "wait-for-selector",
 };
 
 function asObject(body: unknown): Record<string, unknown> {

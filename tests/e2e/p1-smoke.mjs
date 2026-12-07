@@ -182,7 +182,8 @@ async function main() {
     check(preflight.status === 204, "allowed origin preflight returns 204");
     check(preflight.headers.get("access-control-allow-origin") === "bt-ui://app", "preflight echoes the exact origin");
 
-    const unknown = await fetch(`${baseUrl}/api/fill`, {
+    // /api/fill 已在 P2 注册，这里用一个绝不会注册的路径验证 404 兜底。
+    const unknown = await fetch(`${baseUrl}/api/no-such-command`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-bt-token": token },
       body: "{}",

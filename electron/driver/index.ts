@@ -4,7 +4,7 @@ import { CommandBus } from "./cdp.js";
 import { ElectronEventSource } from "./events.js";
 import { ElectronTarget } from "./target.js";
 
-/** 真实 Driver：持有页面 WebContents 的调试器通道。 */
+/** 真实 Driver：持有页面 WebContents 的调试器通道与原生输入句柄。 */
 class ElectronDriver implements Driver {
   readonly events: ElectronEventSource;
   private targetRef: TargetDriver | null = null;
@@ -14,13 +14,14 @@ class ElectronDriver implements Driver {
     private readonly bus: CommandBus,
     events: ElectronEventSource,
     private readonly logger: LoggerLike,
+    private readonly contents: WebContents,
   ) {
     this.events = events;
   }
 
   target(): TargetDriver {
     if (this.closed) throw new Error("driver is closed");
-    if (!this.targetRef) this.targetRef = new ElectronTarget(this.bus);
+    if (!this.targetRef) this.targetRef = new ElectronTarget(this.bus, this.contents);
     return this.targetRef;
   }
 
@@ -50,6 +51,7 @@ export async function createElectronDriver(
   bus.attach();
   const events = new ElectronEventSource(bus);
   try {
+    // 文本/按键走原生 webContents 输入，不依赖 CDP 焦点仿真或窗口前台状态。
     await events.enable();
   } catch (error) {
     // 域启用失败时释放调试器句柄，避免会话留在一个半附加状态。
@@ -58,5 +60,5 @@ export async function createElectronDriver(
     throw error;
   }
   logger.info("driver attached to guest page");
-  return new ElectronDriver(bus, events, logger);
+  return new ElectronDriver(bus, events, logger, guest);
 }

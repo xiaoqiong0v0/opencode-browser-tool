@@ -11,8 +11,16 @@ export interface VisibleCenter {
   reason?: string;
 }
 
+/** 在某个文档里执行脚本的最小抽象（主文档或子 frame）。 */
+export type EvaluateFn = (script: string, timeoutMs: number, signal?: AbortSignal) => Promise<Json>;
+
+/** 主文档求值。 */
+export function mainEvaluator(driver: Driver): EvaluateFn {
+  return (script, timeoutMs, signal) => driver.target().evaluate(script, { timeoutMs, signal });
+}
+
 /** 可见中心脚本：元素矩形 ∩ 所有可滚动祖先矩形 ∩ 视口，取交集中心。 */
-function centerExpression(selector: string): string {
+export function centerExpression(selector: string): string {
   const selectorLiteral = JSON.stringify(selector);
   return `(() => {
     const selector = ${selectorLiteral};
@@ -71,7 +79,7 @@ function centerExpression(selector: string): string {
 }
 
 /** 只滚动一次到元素；是否已稳定由调用方轮询判断，禁止连续 scrollIntoView 互相覆盖。 */
-function scrollExpression(selector: string): string {
+export function scrollExpression(selector: string): string {
   const selectorLiteral = JSON.stringify(selector);
   return `(() => {
     const selector = ${selectorLiteral};
@@ -97,7 +105,8 @@ function parseRect(raw: unknown): Rect | undefined {
   return undefined;
 }
 
-function asVisibleCenter(value: Json): VisibleCenter {
+/** 把页面返回的几何对象归一为 `VisibleCenter`。 */
+export function asVisibleCenter(value: Json): VisibleCenter {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return { exists: false, visible: false, reason: "geometry query returned an unexpected value" };
   }
@@ -117,25 +126,25 @@ function asVisibleCenter(value: Json): VisibleCenter {
 }
 
 /** 查询元素可见中心；不滚动。 */
-export async function queryVisibleCenter(
-  driver: Driver,
+export async function queryVisibleCenterWith(
+  evaluate: EvaluateFn,
   selector: string,
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<VisibleCenter> {
-  const value = await driver.target().evaluate(centerExpression(selector), { timeoutMs, signal });
+  const value = await evaluate(centerExpression(selector), timeoutMs, signal);
   return asVisibleCenter(value);
 }
 
 async function waitForStableCenter(
-  driver: Driver,
+  evaluate: EvaluateFn,
   selector: string,
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<VisibleCenter> {
   const deadline = Date.now() + Math.min(600, timeoutMs);
   let previous: VisibleCenter | null = null;
-  let last = await queryVisibleCenter(driver, selector, timeoutMs, signal);
+  let last = await queryVisibleCenterWith(evaluate, selector, timeoutMs, signal);
   while (Date.now() < deadline) {
     if (signal?.aborted) throw new Error(`canceled while waiting for ${selector}`);
     if (last.visible) {
@@ -143,7 +152,7 @@ async function waitForStableCenter(
       previous = last;
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
-    last = await queryVisibleCenter(driver, selector, timeoutMs, signal);
+    last = await queryVisibleCenterWith(evaluate, selector, timeoutMs, signal);
   }
   return last;
 }
@@ -156,24 +165,45 @@ function sameRect(a: Rect, b: Rect): boolean {
  * 取元素可见中心。元素不存在/不可见时抛错，绝不返回 (0,0) 静默点击。
  * @param allowScroll 为 true 时先滚动一次到元素，再等待位置稳定
  */
-export async function requireVisibleCenter(
-  driver: Driver,
+export async function requireVisibleCenterWith(
+  evaluate: EvaluateFn,
   selector: string,
   timeoutMs: number,
   allowScroll = true,
   signal?: AbortSignal,
 ): Promise<Point> {
   if (!selector || !selector.trim()) throw new Error("selector is required");
-  let result = await queryVisibleCenter(driver, selector, timeoutMs, signal);
+  let result = await queryVisibleCenterWith(evaluate, selector, timeoutMs, signal);
   if (!result.exists) throw new Error(`element not found: ${selector}`);
   if (!result.visible && allowScroll) {
-    const scrolled = await driver.target().evaluate(scrollExpression(selector), { timeoutMs, signal });
-    if (scrolled === true) result = await waitForStableCenter(driver, selector, timeoutMs, signal);
+    const scrolled = await evaluate(scrollExpression(selector), timeoutMs, signal);
+    if (scrolled === true) result = await waitForStableCenter(evaluate, selector, timeoutMs, signal);
   }
   if (!result.visible || !result.center) {
     throw new Error(`target center not visible (${selector})${result.reason ? `: ${result.reason}` : ""}`);
   }
   return result.center;
+}
+
+/** 查询元素可见中心（主文档）。 */
+export function queryVisibleCenter(
+  driver: Driver,
+  selector: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<VisibleCenter> {
+  return queryVisibleCenterWith(mainEvaluator(driver), selector, timeoutMs, signal);
+}
+
+/** 取元素可见中心（主文档）。 */
+export function requireVisibleCenter(
+  driver: Driver,
+  selector: string,
+  timeoutMs: number,
+  allowScroll = true,
+  signal?: AbortSignal,
+): Promise<Point> {
+  return requireVisibleCenterWith(mainEvaluator(driver), selector, timeoutMs, allowScroll, signal);
 }
 
 /**
@@ -187,13 +217,56 @@ export async function requireElementRect(
   signal?: AbortSignal,
 ): Promise<Rect> {
   if (!selector || !selector.trim()) throw new Error("selector is required");
-  await driver.target().evaluate(scrollExpression(selector), { timeoutMs, signal });
-  const value = await driver.target().evaluate(centerExpression(selector), { timeoutMs, signal });
-  const result = asVisibleCenter(value);
+  const evaluate = mainEvaluator(driver);
+  await evaluate(scrollExpression(selector), timeoutMs, signal);
+  const result = asVisibleCenter(await evaluate(centerExpression(selector), timeoutMs, signal));
   if (!result.exists) throw new Error(`element not found: ${selector}`);
   const fullRect = result.fullRect ?? result.rect;
   if (!fullRect || fullRect.width <= 0 || fullRect.height <= 0) {
     throw new Error(`element has zero size: ${selector}`);
   }
   return fullRect;
+}
+
+/** 有界轮询直到条件成立；超时返回 false（调用方决定报错口径）。 */
+export async function pollUntil(
+  check: () => Promise<boolean>,
+  timeoutMs: number,
+  intervalMs: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (signal?.aborted) throw new Error("command canceled");
+    if (await check()) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+}
+
+/** 读取字符串字段；缺失或类型不符返回空串。 */
+export function str(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/** 读取布尔字段；兼容 "true"/"1"/"false"/"0"。 */
+export function bool(value: unknown): boolean | undefined {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return value !== 0;
+  if (typeof value === "string") {
+    const v = value.trim().toLowerCase();
+    if (v === "true" || v === "1" || v === "yes" || v === "on") return true;
+    if (v === "false" || v === "0" || v === "no" || v === "off") return false;
+  }
+  return undefined;
+}
+
+/** 读取整数字段；兼容数字与数字字符串。 */
+export function int(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return Math.trunc(value);
+  if (typeof value === "string" && value.trim()) {
+    const n = Number(value.trim());
+    if (Number.isFinite(n)) return Math.trunc(n);
+  }
+  return undefined;
 }
