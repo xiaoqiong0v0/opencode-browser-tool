@@ -16,8 +16,7 @@ import {
   X,
   createIcons,
 } from "lucide";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { btInvoke, btListen } from "./bt-api";
 import type { AnnotationRecord } from "./types";
 import { applyTheme, getTheme, initTheme, saveTheme } from "./theme";
 import { decideDownloadsChanged } from "./download-events";
@@ -163,7 +162,7 @@ class Panel {
     this.doms.btnViewRecords.addEventListener("click", () => this.switchView("records"));
     this.doms.btnViewDownloads.addEventListener("click", () => this.switchView("downloads"));
     // 每次打开面板默认回到 AI 功能页 + 记录视图(tabs-changed 广播面板开关状态)
-    void listen<{ panel_open: boolean }>("tabs-changed", (e) => {
+    void btListen<{ panel_open: boolean }>("tabs-changed", (e) => {
       this.panelOpen = !!e.payload?.panel_open;
       // 面板收起时离开「清空」二次确认态(避免收起期间计时残留)
       if (!this.panelOpen) this.resetClearConfirm();
@@ -188,7 +187,7 @@ class Panel {
       console.log(
         `[send] panel send-all: records=${this.records.length} ids=[${this.records.map((r) => r.index).join(",")}] images=${imgs.length} imageBytes=[${imgs.map((r) => (r.image || "").length).join(",")}]`,
       );
-      void invoke<boolean>("panel_cmd", { cmd: "send-all" }).then((sent) => {
+      void btInvoke<boolean>("panel_cmd", { cmd: "send-all" }).then((sent) => {
         console.log(`[send] panel send-all result: sent=${sent}`);
         if (sent) {
           this.notify("已发送所有记录", "ok");
@@ -206,7 +205,7 @@ class Panel {
         return;
       }
       this.resetClearConfirm();
-      void invoke<number>("panel_clear_records").then(
+      void btInvoke<number>("panel_clear_records").then(
         (removed) =>
           this.notify(
             removed > 0 ? `已清空 ${removed} 条记录` : "无记录可清空",
@@ -241,7 +240,7 @@ class Panel {
     });
     // 收起面板(覆盖式浮层关闭)
     this.doms.btnPanelClose.addEventListener("click", () => {
-      void invoke<boolean>("toolbar_toggle_panel");
+      void btInvoke<boolean>("toolbar_toggle_panel");
     });
     // 主题切换:本地持久化 + 广播所有 webview
     this.doms.themeSelect.value = getTheme();
@@ -249,14 +248,14 @@ class Panel {
       const mode = this.doms.themeSelect.value;
       saveTheme(mode);
       applyTheme(mode);
-      void invoke("panel_set_theme", { theme: mode }).catch((e) => console.error("[panel] set theme failed:", e));
+      void btInvoke("panel_set_theme", { theme: mode }).catch((e) => console.error("[panel] set theme failed:", e));
     });
     // 下载目录:保存(切换)/ 恢复默认 / 打开文件夹(失败在行内显示服务端原文)
     this.doms.btnDownloadDirSave.addEventListener("click", () => void this.saveDownloadDir());
     this.doms.btnDownloadDirReset.addEventListener("click", () => void this.resetDownloadDir());
     this.doms.btnDownloadDirOpen.addEventListener("click", () => this.openDownloadDir());
     // Rust 推送记录变更(列表变化时复位「清空」的二次确认态)
-    void listen<AnnotationRecord[]>("records-changed", (e) => {
+    void btListen<AnnotationRecord[]>("records-changed", (e) => {
       const next = e.payload || [];
       const changed = this.recordsSignature(next) !== this.recordsSignature(this.records);
       this.records = next;
@@ -264,14 +263,14 @@ class Panel {
       this.render();
     });
     // Rust 推送模式状态(批注/截图按钮已移至工具栏,面板无需同步)
-    void listen<{ annotate: boolean; shot: boolean }>("annotate-state", (e) => {
+    void btListen<{ annotate: boolean; shot: boolean }>("annotate-state", (e) => {
       // 保留监听占位(工具栏处理激活态)
       void e;
     });
     // Rust 推送下载开始/状态变化:仅在用户当前处于「下载」视图时刷新列表(不切视图、不展开、不滚动)。
     // 非 Tauri 环境(旧 shell / 纯浏览器打开)没有事件通道,注册失败只告警,不中断面板。
     try {
-      void listen<DownloadsChangedPayload>("downloads-changed", (e) => {
+      void btListen<DownloadsChangedPayload>("downloads-changed", (e) => {
         this.onDownloadsChanged(e.payload);
       }).catch((err) => {
         console.warn("[panel] listen downloads-changed failed:", err);
@@ -282,7 +281,7 @@ class Panel {
     // 工具栏下载按钮点击 → Rust 显示面板并广播本事件:面板切到「下载」视图并立即刷新一次
     // (用户主动点击,允许切视图;旧 shell 无此事件时注册失败只告警)
     try {
-      void listen("downloads-view-requested", () => {
+      void btListen("downloads-view-requested", () => {
         this.downloadsViewRequestAt = Date.now();
         this.showDownloadsView();
       }).catch((err) => {
@@ -391,7 +390,7 @@ class Panel {
 
   /** 关闭面板:面板内操作(批注/截图/设备/开发者工具等)执行后统一收起 */
   private closePanel(): void {
-    void invoke("toolbar_close_panel");
+    void btInvoke("toolbar_close_panel");
   }
 
   /** 统一通知气泡(与批注/截图一致),type: ok|bad|err */
@@ -509,7 +508,7 @@ class Panel {
     btn.title = "删除该记录";
     btn.setAttribute("aria-label", "删除该记录");
     btn.addEventListener("click", () => {
-      void invoke<boolean>("panel_delete_record", { index }).catch((e) => {
+      void btInvoke<boolean>("panel_delete_record", { index }).catch((e) => {
         this.notify(String(e), "err");
       });
     });
@@ -648,7 +647,7 @@ class Panel {
       this.showDownloadDirMsg("目录不能为空", true);
       return;
     }
-    void invoke("panel_open_download_dir", { path }).catch((e) => {
+    void btInvoke("panel_open_download_dir", { path }).catch((e) => {
       console.error("[panel] open download dir failed:", e);
       this.showDownloadDirMsg("打开文件夹失败", true);
     });
@@ -778,7 +777,7 @@ class Panel {
     openDir.type = "button";
     openDir.textContent = "打开文件夹";
     openDir.addEventListener("click", () => {
-      void invoke("panel_open_download_dir", { path: dir }).catch((e) =>
+      void btInvoke("panel_open_download_dir", { path: dir }).catch((e) =>
         console.error("[panel] open download dir failed:", e),
       );
     });
@@ -823,13 +822,13 @@ class Panel {
   async init(): Promise<void> {
     // 面板初始可见性(面板 webview 常驻,打开状态由 Rust 决定;默认记录视图,不拉下载)
     try {
-      const st = await invoke<{ panel_open: boolean }>("toolbar_state");
+      const st = await btInvoke<{ panel_open: boolean }>("toolbar_state");
       this.panelOpen = !!st?.panel_open;
     } catch (e) {
       console.error("[panel] load panel state failed:", e);
     }
     try {
-      this.records = await invoke<AnnotationRecord[]>("panel_records");
+      this.records = await btInvoke<AnnotationRecord[]>("panel_records");
       this.render();
     } catch (e) {
       console.error("[panel] init failed:", e);

@@ -1,5 +1,5 @@
 // 前端构建脚本:esbuild 打包 TS → dist/ + 复制 HTML 模板
-// 入口:index.ts(面板)、overlay.ts(覆盖层)、page-bridge.ts(页面桥)
+// 入口:index.ts(面板)、overlay.ts(覆盖层)、toolbar.ts(工具栏)、newtab.ts(新标签页)
 import { build, context } from "esbuild";
 import { rmSync, mkdirSync, copyFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -10,7 +10,7 @@ const outdir = resolve(root, "dist");
 const srcdir = resolve(root, "src");
 
 /** 打包入口列表 */
-const entries = ["index", "overlay", "page-bridge", "toolbar", "newtab"];
+const entries = ["index", "overlay", "toolbar", "newtab"];
 
 /** 递归复制 HTML 模板到 dist(保持目录结构) */
 function copyHtml(dir, dest) {

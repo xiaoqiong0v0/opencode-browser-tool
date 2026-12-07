@@ -319,6 +319,29 @@ task 子代理也是会话。直接用子会话 id 作路由键会多开窗口�
 
 **验证**：`npm run test:ops`（假 Driver）、`tests/e2e/p2-batch3a.mjs`（10 条命令、独立端口 + 独立 user-data-dir，按 PID 收尾）、`p2-batch2` / `p2-batch1` / `p1-smoke` 与两套 `tsc --noEmit` 全绿。
 
+### 4.13 P2 第三批 B（面板 / 批注 / 覆盖层 + frontend 迁移）落地状态
+
+视图 API 13 条：`/api/annotate/{toggle,state,records,note,delete,clear,send,consume-sent}`、`/api/panel/{state,cmd}`、`/api/overlay/{mode,state,notify}`；由 `tests/e2e/p2-batch3b.mjs` 真机覆盖。
+
+| 项 | 口径 |
+| --- | --- |
+| 记录状态机 | 上限 200（超出丢最旧）；`index` 单调（取当前最后一条 +1，删除末尾记录后可能复用）；发送**只标记 `sent`、不清表**，列表/发送一律只取未发送；待发送队列上限 500、按 `index` 去重、只追加不覆盖（旧实现覆盖会丢未 drain 的批次）；删除/清空只作用于未发送记录（已发送给明确错误）；备注允许改已发送记录 |
+| 面板推送 | 主进程写完状态后**在同步块之外**推 `PANEL_CHANGED_CHANNEL`（载荷只有 `panel_open`）；宿主页收到事件才按需拉一次 `/api/panel/state`，records/modes 各自按签名去重，并发拉取合并为「一次在途 + 一次补拉」；**不再常驻 500ms 轮询** |
+| 保底轮询 | 只为 `tabs-changed` / `downloads-changed` 启动（1s）：无订阅者不建定时器，订阅者全部取消即停表；records / annotate 状态只走主进程推送 |
+| frontend 迁移 | `frontend/src` 已无 Tauri API（`@tauri-apps/api` 依赖与 `invoke`/`listen` 导入全部移除）；`bt-api.ts` 对齐 invoke/listen/emit 形状并转发 `window.bt`，未注入时明确报错（`BT_UI_BRIDGE_MISSING`），不静默降级 |
+| legacy 例外 | `frontend/src/page-bridge.ts` 已删，`layers.json` 的 legacy 白名单随之移除；R8 现在零例外 |
+| 验证 | `npm run test:ops`（含 `p2-batch3b.test.ts` 假 Driver 用例）、`tests/e2e/p2-batch3b.mjs`（独立端口 + 独立 user-data-dir，按 PID 收尾）、`p2-batch2` / `p2-batch1` / `p1-smoke`、两套 `tsc --noEmit`、`npm test` 与 `frontend` 构建全绿 |
+
+### 4.14 窗口遮挡导致的输入失效（自动化场景必读）
+
+| 项 | 口径 |
+| --- | --- |
+| 现象 | 窗口被其它窗口盖住（自动化时终端常在前台）后，页面 `document.visibilityState` 变成 `hidden`；CDP `Input.dispatchMouseEvent` 的按下/抬起被**静默丢弃**（只剩 `mouseMoved` 生效），命令返回成功但页面毫无反应；窗口重新回到前台后 `visibilityState` 也不恢复 |
+| 根因 | Windows 原生遮挡检测（`CalculateNativeWinOcclusion`）把被遮挡窗口判定为不可见页，叠加 Chromium 后台页节流（定时器/输入调度降速） |
+| 修复 | 进程启动即加开关 `--disable-backgrounding-occluded-windows`、`--disable-renderer-backgrounding`、`--disable-features=CalculateNativeWinOcclusion`（`electron/main.ts:applyAutomationSwitches`）；宿主窗口与 guest 的 `webPreferences.backgroundThrottling=false`（`electron/main/window.ts`，guest 在 `will-attach-webview` 内设置） |
+| 影响面 | 自动化场景**必须**禁用遮挡节流：任何「窗口被别的窗口盖住」的用例（CI、后台跑 E2E、用户切走窗口）都会踩到；只关宿主不够，guest 也要关 |
+| 验证 | 置顶无边框窗体完全覆盖应用窗口（`WindowFromPoint` 命中覆盖窗体）后连续 6 轮：`visibilityState` 恒为 `visible`、`document.hidden=false`，CDP 点击与原生按键 6/6 生效 |
+
 ## 5. Driver
 
 Driver 是唯一引擎入口，内部同时封装 CDP 与 Electron 原生会话能力；对外只暴露语义化方法。

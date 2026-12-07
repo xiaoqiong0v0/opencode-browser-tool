@@ -35,3 +35,15 @@ export interface NoticePayload {
   message: string;
   type: string;
 }
+
+/**
+ * 主进程 → 宿主页：面板/批注记录状态已变化（事件驱动，替代常驻轮询）。
+ *
+ * 只带轻量字段：`panel_open` 用于同步面板显隐；records/modes 由宿主页在
+ * 存在对应订阅者时收到事件后自行拉一次（无订阅者不拉）。
+ */
+export const PANEL_CHANGED_CHANNEL = "bt:panel-changed";
+
+export interface PanelChangedPayload {
+  panel_open: boolean;
+}

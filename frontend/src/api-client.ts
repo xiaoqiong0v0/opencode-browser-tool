@@ -1,6 +1,6 @@
 // 本地 HTTP 服务 API 客户端(面板 / 工具栏 Webview 共用):POST + 实例鉴权头 `x-bt-token`
 // 端口与令牌在 shell 实例创建期确定,首次调用时通过 `invoke` 读取并缓存(同一 Webview 内共享)
-import { invoke } from "@tauri-apps/api/core";
+import { btInvoke } from "./bt-api";
 
 /** 服务端口缓存(0 = 尚未读取) */
 let servicePort = 0;
@@ -20,7 +20,7 @@ let apiTokenPromise: Promise<string | null> | null = null;
 export async function getApiToken(tag = "api"): Promise<string | null> {
   if (apiToken !== null) return apiToken;
   if (!apiTokenPromise) {
-    apiTokenPromise = invoke<string>("api_token")
+    apiTokenPromise = btInvoke<string>("api_token")
       .then((token) => {
         apiToken = token;
         return token as string | null;
@@ -46,7 +46,7 @@ export async function getApiToken(tag = "api"): Promise<string | null> {
  * @returns 响应 JSON(非 2xx 只记日志,由调用方按 `success` 字段判断)
  */
 export async function postApi(path: string, body?: unknown, tag = "api"): Promise<any> {
-  const port = servicePort || (await invoke<number>("panel_service_port"));
+  const port = servicePort || (await btInvoke<number>("panel_service_port"));
   servicePort = port;
   const token = await getApiToken(tag);
   const headers: Record<string, string> = { "Content-Type": "application/json" };

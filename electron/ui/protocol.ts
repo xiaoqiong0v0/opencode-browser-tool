@@ -8,6 +8,11 @@ const DOCUMENTS: Record<string, string> = {
   overlay: "overlay.html",
 };
 
+/** 宿主 UI 的静态脚本资源（bt-ui://app/panel-ui.js）。 */
+const ASSETS: Record<string, string> = {
+  "app/panel-ui.js": "panel-ui.js",
+};
+
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -38,7 +43,9 @@ export function registerUiScheme(): void {
 export function handleUiProtocol(staticDir: string): void {
   protocol.handle("bt-ui", async (request) => {
     const url = new URL(request.url);
-    const name = DOCUMENTS[url.hostname];
+    // 先按「host + path」查资源，再回落到文档名（脚本请求的 host 也是 app）。
+    const asset = ASSETS[`${url.hostname}${url.pathname}`];
+    const name = asset ?? DOCUMENTS[url.hostname];
     if (!name) return new Response("not found", { status: 404 });
     try {
       const response = await net.fetch(pathToFileURL(join(staticDir, name)).toString());

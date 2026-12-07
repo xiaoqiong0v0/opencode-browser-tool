@@ -208,11 +208,21 @@ async function main() {
     check(Array.isArray(devices.devices) && devices.devices.some((d) => d.name === "iphone-13"),
       "set_device lists the presets");
     const applied = await api("/api/device", { name: "iphone-13" });
-    check(applied.device === "iphone-13" && applied.width === 390 && applied.height === 844,
-      "set_device applies the preset content size");
+    check(applied.device === "iphone-13", "set_device applies the named preset");
+    // 预设内容区 390x844；工作区不足时窗口被钳制（screenClamped），此时按实际生效高度断言。
+    check(applied.content.w === 390, `set_device applies the preset width: ${JSON.stringify(applied.content)}`);
+    if (applied.screenClamped === true) {
+      check(applied.content.h > 360 && applied.content.h < 844,
+        `set_device clamps the preset height to the work area: ${JSON.stringify(applied.content)}`);
+    } else {
+      check(applied.content.h === 844, `set_device applies the preset height: ${JSON.stringify(applied.content)}`);
+    }
+    check(applied.width === applied.content.w && applied.height === applied.content.h,
+      "set_device reports the applied content size");
     check(applied.uaReset === false, "set_device with a UA preset reports uaReset=false");
-    const deviceViewport = await waitForViewport(api, 390, 844, "preset viewport", 1);
-    check(Math.abs(deviceViewport.w - 390) <= 1 && Math.abs(deviceViewport.h - 844) <= 1,
+    // 非整数 DPI 缩放下窗口内容区会有 1-2px 取整误差（实测 390x680 → guest 392x682）
+    const deviceViewport = await waitForViewport(api, applied.content.w, applied.content.h, "preset viewport", 2);
+    check(Math.abs(deviceViewport.w - applied.content.w) <= 2 && Math.abs(deviceViewport.h - applied.content.h) <= 2,
       `set_device applies the preset viewport: ${JSON.stringify(deviceViewport)}`);
     // 预设 ua=null 时必须真正撤销覆盖（reset 路径回归）。
     const resetDevice = await api("/api/device", { name: "desktop-720p" });
@@ -345,3 +355,4 @@ main().catch((error) => {
   console.error(`p2-batch3a failed: ${error?.stack || error}`);
   process.exit(1);
 });
+

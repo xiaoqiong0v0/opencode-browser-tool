@@ -39,4 +39,17 @@ await build({
 });
 
 await cp(staticSource, join(outdir, "static"), { recursive: true });
+
+// 宿主面板 UI：渲染进程脚本，单独打包成浏览器 IIFE（不走 node 平台）。
+await build({
+  bundle: true,
+  platform: "browser",
+  format: "iife",
+  target: "es2020",
+  sourcemap: false,
+  logLevel: "info",
+  entryPoints: [join(here, "ui", "panel-ui.ts")],
+  outfile: join(outdir, "static", "panel-ui.js"),
+});
+
 console.log(`electron build complete: ${outdir}`);

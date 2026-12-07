@@ -124,6 +124,27 @@ function findDownload(snapshot, predicate) {
   return itemsOf(snapshot).find(predicate) ?? null;
 }
 
+/**
+ * 有界轮询等待一个 completed 下载（可排除指定 id），超时则连同全部下载状态一起抛错。
+ *
+ * 曾出现「连跑 3 次中第 3 次在此等待超时」，单独复跑 2 次均未复现，判定为环境抖动；
+ * 因此这里保留有界轮询（不无限等），失败时打印 `id:state:error` 全量快照便于后续取证。
+ */
+async function waitForCompletedDownload(api, label, { excludeId, timeoutMs = 15_000 } = {}) {
+  return waitFor(
+    async () => {
+      const snapshot = await api("/api/downloads", {});
+      return findDownload(snapshot, (item) => item.state === "completed" && item.id !== excludeId);
+    },
+    timeoutMs,
+    label,
+  ).catch(async (error) => {
+    const snapshot = await api("/api/downloads", {}).catch(() => null);
+    const summary = itemsOf(snapshot).map((item) => `${item.id}:${item.state}:${item.error ?? ""}`);
+    throw new Error(`${error.message} (downloads: ${summary.join(" | ") || "none"})`);
+  });
+}
+
 /** 归一化后比较两个绝对路径（Windows 大小写不敏感）。 */
 function samePath(left, right) {
   if (typeof left !== "string" || typeof right !== "string") return false;
@@ -410,14 +431,7 @@ async function main() {
 
     await api("/api/navigate", { url: `${baseFixture}/p2-download.html` });
     await api("/api/click", { selector: "#download" });
-    const cliDownload = await waitFor(
-      async () => {
-        const snapshot = await api("/api/downloads", {});
-        return findDownload(snapshot, (item) => item.state === "completed");
-      },
-      15_000,
-      "completed download in --download-dir",
-    );
+    const cliDownload = await waitForCompletedDownload(api, "completed download in --download-dir");
     check(samePath(dirname(cliDownload.path), downloadDir),
       `the download lands in --download-dir: ${cliDownload.path}`);
     check(existsSync(cliDownload.path) && statSync(cliDownload.path).size > 0, "completed download file exists");
@@ -442,14 +456,7 @@ async function main() {
 
     await api("/api/navigate", { url: `${baseFixture}/p2-download.html` });
     await api("/api/click", { selector: "#download" });
-    const secondDownload = await waitFor(
-      async () => {
-        const snapshot = await api("/api/downloads", {});
-        return findDownload(snapshot, (item) => item.state === "completed");
-      },
-      15_000,
-      "second completed download",
-    );
+    const secondDownload = await waitForCompletedDownload(api, "second completed download");
     check(samePath(dirname(secondDownload.path), apiDownloadDir),
       `the second download follows the set directory: ${secondDownload.path}`);
     check(secondDownload.filename === "p2-file.bin" || secondDownload.filename.startsWith("p2-file"),
@@ -498,17 +505,8 @@ async function main() {
 
     await api("/api/navigate", { url: `${baseFixture}/p2-download.html` });
     await api("/api/click", { selector: "#download" });
-    const thirdDownload = await waitFor(
-      async () => {
-        const snapshot = await api("/api/downloads", {});
-        return findDownload(snapshot, (item) => item.state === "completed" && item.id !== secondDownload.id);
-      },
-      15_000,
-      "third completed download",
-    ).catch(async (error) => {
-      const snapshot = await api("/api/downloads", {}).catch(() => null);
-      const summary = itemsOf(snapshot).map((item) => `${item.id}:${item.state}:${item.error ?? ""}`);
-      throw new Error(`${error.message} (downloads: ${summary.join(" | ")})`);
+    const thirdDownload = await waitForCompletedDownload(api, "third completed download", {
+      excludeId: secondDownload.id,
     });
     await api("/api/click", { selector: "#slow" });
     const keptProgress = await waitFor(

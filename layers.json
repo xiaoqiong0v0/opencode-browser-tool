@@ -16,8 +16,5 @@
     "ui": ["transport", "shared"],
     "main": ["transport", "ops", "driver", "ui", "shared"],
     "shared": []
-  },
-  "legacy": {
-    "frontend/src/page-bridge.ts": "P1 遗留：Tauri 时代 window.__btPage 注入桥（R8 禁止项）；2.0 尚未重写，TODO(P2) 改为零注入的 CDP 通道，重写后删除本例外。"
   }
 }

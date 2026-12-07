@@ -499,6 +499,43 @@ export const OPS_COMMANDS = [
 
 export type OpsCommand = (typeof OPS_COMMANDS)[number];
 
+/** 批注记录类型：元素批注 / 区域截图。 */
+export type AnnotationRecordType = "annotate" | "screenshot";
+
+/** 记录矩形：视口 CSS 像素 `[x, y, w, h]`（与 1.x 序列化口径一致）。 */
+export type AnnotationRect = [number, number, number, number];
+
+/**
+ * 批注/截图记录（业务真源在 Ops；图片以 base64 存内存）。
+ *
+ * `sent` 只标记不改内容：发送后 list_records / read_record_content 仍可读取。
+ */
+export interface AnnotationRecord {
+  index: number;
+  type: AnnotationRecordType;
+  url: string;
+  selector: string;
+  rect: AnnotationRect;
+  note: string;
+  /** PNG base64（仅截图记录有值）；只在 `includeImages` 时出现在响应里。 */
+  image?: string;
+  sent: boolean;
+}
+
+/** 面板/覆盖层共用的模式与面板状态。 */
+export interface AnnotateViewState {
+  annotate: boolean;
+  shot: boolean;
+  panel_open: boolean;
+}
+
+/** 覆盖层元素命中结果（唯一来源是 Ops 的 elementFromPoint 求值）。 */
+export interface ElementHit {
+  selector: string;
+  rect: AnnotationRect;
+  tag?: string;
+}
+
 /** /api/status 的最小兼容形状。 */
 export interface StatusPayload {
   open: boolean;

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self' bt-ui:; frame-src http: https: about: data: blob:"
+    content="default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self' bt-ui: http://127.0.0.1:*; frame-src http: https: about: data: blob:"
   />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>bt-shell</title>
@@ -135,6 +135,53 @@
     #bt-toast[data-type="error"] { background: #b3261e; }
     #bt-toast[data-type="warn"] { background: #8a5a00; }
     #bt-toast[data-type="info"] { background: #174ea6; }
+    /* 面板记录列表（宿主 DOM，真正的面板 UI 由此渲染）。 */
+    #bt-panel { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .panel-count { font-size: 12px; color: #5f6368; }
+    #btn-clear-records {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid #dadce0;
+      background: #ffffff;
+      color: #202124;
+      cursor: pointer;
+    }
+    #btn-clear-records.confirming {
+      background: #b3261e;
+      border-color: #b3261e;
+      color: #ffffff;
+    }
+    #btn-clear-records:disabled { opacity: 0.5; cursor: default; }
+    #records { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+    .rec { border: 1px solid #dadce0; border-radius: 8px; padding: 8px; background: #fafafa; }
+    .rec-head { display: flex; align-items: center; gap: 6px; }
+    .rec-tag {
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: #e8f0fe;
+      color: #174ea6;
+    }
+    .rec-tag.screenshot { background: #e6f4ea; color: #137333; }
+    .rec-title { flex: 1; font-size: 12px; color: #202124; overflow: hidden; text-overflow: ellipsis; }
+    .rec-del {
+      border: 0;
+      background: transparent;
+      color: #5f6368;
+      cursor: pointer;
+      font-size: 14px;
+      line-height: 1;
+    }
+    .rec-note { font-size: 12px; color: #3c4043; margin-top: 4px; white-space: pre-wrap; }
+    .rec-thumb { display: block; max-width: 100%; margin-top: 6px; border-radius: 4px; }
+    .records-empty { font-size: 12px; color: #80868b; }
   </style>
 </head>
 <body>
@@ -145,11 +192,16 @@
     </div>
     <div id="guest"></div>
     <aside id="bt-panel" aria-hidden="true">
-      <h2>Panel</h2>
-      <p>P1 placeholder. 面板/工具栏均为宿主 DOM。</p>
+      <div class="panel-head">
+        <h2>记录 <span id="records-count" class="panel-count">0</span></h2>
+        <button id="btn-clear-records" type="button" title="清空全部未发送记录">清空</button>
+      </div>
+      <div id="records"></div>
+      <div id="records-empty" class="records-empty">（无记录）</div>
     </aside>
     <div id="bt-overlay" role="presentation" aria-hidden="true"></div>
     <div id="bt-toast" role="status" aria-live="polite"></div>
   </div>
+  <script src="bt-ui://app/panel-ui.js"></script>
 </body>
 </html>

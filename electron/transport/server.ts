@@ -18,7 +18,11 @@ export interface TransportServer {
   stop(): Promise<void>;
 }
 
-const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
+/**
+ * 请求体上限：整屏 PNG 的 base64 可能远超 1MB（2K 视口常见 2–6MB），
+ * 覆盖层 `shot-save`/`shot-select` 回传裁剪图时会撞上限，故放宽到 32MB。
+ */
+const DEFAULT_MAX_BODY_BYTES = 32 * 1024 * 1024;
 
 interface Envelope {
   success: boolean;

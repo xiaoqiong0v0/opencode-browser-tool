@@ -32,6 +32,8 @@ interface StoredRecord {
 export interface DownloadStore {
   command(args: Record<string, unknown>): Json;
   dirCommand(args: Record<string, unknown>): Json;
+  /** 下载记录涉及的全部目录（当前目录 + 历史分组目录）。 */
+  roots(): string[];
   flush(): void;
   closeSession(): void;
 }
@@ -424,6 +426,11 @@ export function createDownloadStore(
       if (typeof args.set === "string") return setDirectory(args.set);
       if (args.reset === true) return resetDirectory();
       return { dir: driver.directory(), defaultDir, limit } as unknown as Json;
+    },
+    roots(): string[] {
+      const unique = new Set<string>([driver.directory()]);
+      for (const record of records) unique.add(record.dir);
+      return [...unique];
     },
     flush,
     closeSession(): void {

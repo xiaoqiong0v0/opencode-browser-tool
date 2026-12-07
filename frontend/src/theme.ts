@@ -1,6 +1,6 @@
 // 主题应用:通过 html[data-theme] 控制 CSS 变量,auto 跟随系统深浅色
 // 模式持久化到 localStorage(tauri 本地页面同源共享),并监听 Rust 广播事件
-import { listen } from "@tauri-apps/api/event";
+import { btListen } from "./bt-api";
 
 const STORAGE_KEY = "bt-theme";
 
@@ -41,8 +41,7 @@ export async function initTheme(): Promise<void> {
   window
     .matchMedia("(prefers-color-scheme: light)")
     .addEventListener("change", () => applyTheme(current));
-  await listen("theme-changed", (e) => {
-    const mode = String((e as { payload: unknown }).payload);
-    applyTheme(mode);
+  await btListen<unknown>("theme-changed", (e) => {
+    applyTheme(String(e.payload));
   });
 }

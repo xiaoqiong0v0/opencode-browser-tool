@@ -3,7 +3,7 @@
 //   annotate: 点击元素 → 弹批注输入框
 //   shot:     双击截全屏 / 拖动框选截区域 → 预览工具栏(说明/取消/保存/发送)
 import { createIcons, Check, Send, X } from "lucide";
-import { emit } from "@tauri-apps/api/event";
+import { btEmit } from "./bt-api";
 import type { AnnotationMark, HighlightRect, OverlayApi } from "./types";
 import { initTheme } from "./theme";
 
@@ -52,9 +52,9 @@ class OverlayRenderer implements OverlayApi {
       if (e.target === shotPreview) {
         const input = document.getElementById("shot-note") as HTMLTextAreaElement;
         if (input.value.trim()) {
-          void emit("overlay-input", { type: "shot-save", note: input.value, image: this.computeCrop() });
+          void btEmit("overlay-input", { type: "shot-save", note: input.value, image: this.computeCrop() });
         } else {
-          void emit("overlay-input", { type: "shot-cancel" });
+          void btEmit("overlay-input", { type: "shot-cancel" });
         }
         input.value = "";
       }
@@ -101,7 +101,7 @@ class OverlayRenderer implements OverlayApi {
       const now = performance.now();
       if (now - this.lastMove < 80) return;
       this.lastMove = now;
-      void emit("overlay-input", { type: "move", x: e.clientX, y: e.clientY });
+      void btEmit("overlay-input", { type: "move", x: e.clientX, y: e.clientY });
     });
     window.addEventListener("mousedown", (e) => {
       if (this.mode === "shot") {
@@ -162,9 +162,9 @@ class OverlayRenderer implements OverlayApi {
         // 自然关闭(点击外部):有说明文字则保存,无则取消
         const input = document.getElementById("note-pop-input") as HTMLTextAreaElement;
         if (input.value.trim()) {
-          void emit("overlay-input", { type: "note-submit", text: input.value });
+          void btEmit("overlay-input", { type: "note-submit", text: input.value });
         } else {
-          void emit("overlay-input", { type: "note-cancel" });
+          void btEmit("overlay-input", { type: "note-cancel" });
         }
         hideNotePop();
         this.hideMask();
@@ -172,11 +172,11 @@ class OverlayRenderer implements OverlayApi {
       }
       // 面板遮罩显示时:点击 → 关闭面板(不上报批注 click)
       if (maskVisible()) {
-        void emit("overlay-input", { type: "mask-click", x: e.clientX, y: e.clientY });
+        void btEmit("overlay-input", { type: "mask-click", x: e.clientX, y: e.clientY });
         return;
       }
       if (this.mode === "annotate") {
-        void emit("overlay-input", { type: "click", x: e.clientX, y: e.clientY });
+        void btEmit("overlay-input", { type: "click", x: e.clientX, y: e.clientY });
       }
     });
     window.addEventListener("dblclick", (e) => {
@@ -184,7 +184,7 @@ class OverlayRenderer implements OverlayApi {
         if (shotPreviewVisible()) return;
         // 有选区 → 双击选区确认截图;无选区 → 双击截全屏
         if (this.sel) {
-          void emit("overlay-input", {
+          void btEmit("overlay-input", {
             type: "shot-select",
             x: this.sel.x,
             y: this.sel.y,
@@ -194,7 +194,7 @@ class OverlayRenderer implements OverlayApi {
           this.sel = null;
           this.drawSelection(null, 0, 0, 0);
         } else {
-          void emit("overlay-input", {
+          void btEmit("overlay-input", {
             type: "shot-full",
             w: window.innerWidth,
             h: window.innerHeight,
@@ -205,7 +205,7 @@ class OverlayRenderer implements OverlayApi {
     });
     window.addEventListener("contextmenu", (e) => {
       e.preventDefault();
-      void emit("overlay-input", { type: "right", x: e.clientX, y: e.clientY });
+      void btEmit("overlay-input", { type: "right", x: e.clientX, y: e.clientY });
     });
   }
 
@@ -231,7 +231,7 @@ class OverlayRenderer implements OverlayApi {
         this.notify("请输入批注说明", "bad");
         return;
       }
-      void emit("overlay-input", { type: "note-submit", text: input.value });
+      void btEmit("overlay-input", { type: "note-submit", text: input.value });
       hideNotePop();
       this.hideMask();
     });
@@ -243,14 +243,14 @@ class OverlayRenderer implements OverlayApi {
         this.notify("请输入批注说明", "bad");
         return;
       }
-      void emit("overlay-input", { type: "note-send", text: input.value });
+      void btEmit("overlay-input", { type: "note-send", text: input.value });
       input.value = "";
       hideNotePop();
       this.hideMask();
     });
     document.getElementById("note-pop-cancel")!.addEventListener("click", (e) => {
       e.stopImmediatePropagation();
-      void emit("overlay-input", { type: "note-cancel" });
+      void btEmit("overlay-input", { type: "note-cancel" });
       hideNotePop();
       this.hideMask();
     });
@@ -282,7 +282,7 @@ class OverlayRenderer implements OverlayApi {
   private bindShotPreview(): void {
     document.getElementById("shot-cancel")!.addEventListener("click", (e) => {
       e.stopImmediatePropagation();
-      void emit("overlay-input", { type: "shot-cancel" });
+      void btEmit("overlay-input", { type: "shot-cancel" });
     });
     document.getElementById("shot-save")!.addEventListener("click", (e) => {
       e.stopImmediatePropagation();
@@ -293,7 +293,7 @@ class OverlayRenderer implements OverlayApi {
       }
       // 有自定义选区按选区裁剪,null 表示整图(默认选中整图)
       const crop = this.computeCrop();
-      void emit("overlay-input", { type: "shot-save", note: input.value, image: crop });
+      void btEmit("overlay-input", { type: "shot-save", note: input.value, image: crop });
       input.value = "";
     });
     document.getElementById("shot-send")!.addEventListener("click", (e) => {
@@ -304,7 +304,7 @@ class OverlayRenderer implements OverlayApi {
         this.notify("请输入截图说明", "bad");
         return;
       }
-      void emit("overlay-input", { type: "shot-send", note: input.value, image: this.computeCrop() });
+      void btEmit("overlay-input", { type: "shot-send", note: input.value, image: this.computeCrop() });
       input.value = "";
     });
     // 预览图像滑动框选裁剪区域 / 拖手柄调整

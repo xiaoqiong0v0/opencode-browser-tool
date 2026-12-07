@@ -2,7 +2,9 @@ import { app, type BrowserWindow } from "electron";
 import { mkdirSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { AppError, BROWSER_CLOSED_MESSAGE } from "./shared/errors.js";
+import { PANEL_CHANGED_CHANNEL, type PanelChangedPayload } from "./shared/ipc.js";
 import { createLogger } from "./shared/logger.js";
+import { recordsSignature } from "./shared/records-signature.js";
 import type { Driver } from "./shared/types.js";
 import { parseArgs, resolveMediaStartup, type MediaConfigFile } from "./main/args.js";
 import { registerWindowIpc } from "./main/ipc.js";
@@ -65,6 +67,21 @@ function applyMediaSwitches(media: MediaConfigFile, dir: string): void {
 applyMediaSwitches(mediaStartup, dataDir);
 
 /**
+ * 关掉「窗口被遮挡/失焦即视为后台页」的默认行为。
+ *
+ * 自动化场景下窗口常被终端等其它窗口盖住：一旦 Chromium 判定页面隐藏（Windows 原生
+ * 遮挡检测），CDP 注入的按下/抬起/按键会被静默丢弃（只剩 mousemove），表现为点击
+ * 「返回成功但页面没反应」。这里让被遮挡的窗口仍按前台页调度。
+ */
+function applyAutomationSwitches(): void {
+  app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
+  app.commandLine.appendSwitch("disable-renderer-backgrounding");
+  app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
+}
+
+applyAutomationSwitches();
+
+/**
  * upload_file 的路径边界：工作区 + 本会话插件 tmp。
  *
  * - 工作区：插件 spawn 子进程时不传 cwd，沿用 opencode 进程的工作目录（1.x 的
@@ -89,9 +106,48 @@ let opening: Promise<WindowRuntime> | null = null;
 let startupError: string | null = null;
 let transport: TransportServer | null = null;
 let transportStopped = false;
+/** 上次推送的面板状态签名（面板开关 + 记录集），无变化不重复推。 */
+let lastPanelSignature = "";
 const notifier = createNotifier(logger);
 
 if (args.notifyUrl) notifier.setUrl(args.notifyUrl);
+
+/** 视图 API 共用入口：窗口关闭/未就绪时返回可读错误，不访问半成品 runtime。 */
+function currentOps(): OpsRuntime {
+  if (windowClosed || !runtime) {
+    throw new AppError("browser_closed", BROWSER_CLOSED_MESSAGE, 200);
+  }
+  return runtime.ops;
+}
+
+/** 发送类结果统一触发插件最小通知（count/sent 字段）；失败只在 notifier 内记日志。 */
+function notifyWhenSent(result: unknown): void {
+  const raw = result as { count?: unknown; sent?: unknown } | null;
+  const count = Number(raw?.sent ?? raw?.count ?? 0);
+  if (Number.isInteger(count) && count > 0) void notifier.notify(count);
+}
+
+/**
+ * 视图状态变化后推一次事件给宿主页（替代 500ms 常驻轮询）。
+ *
+ * 只在状态已写完、锁（同步块）之外调用；载荷只带 `panel_open`，记录/模式由宿主页
+ * 收到事件后按需再拉一次。
+ *
+ * 覆盖层 move 事件 80ms 一次，若无条件推送，宿主页会反复拉带整屏 base64 的全量
+ * 面板状态。这里先比「面板开关 + 记录集签名」，无变化直接不推。
+ */
+function pushPanelChanged(): void {
+  const win = runtime?.win;
+  if (!win || win.isDestroyed()) return;
+  const modes = runtime ? runtime.ops.annotate.state() : { annotate: false, shot: false, panel_open: false };
+  const records = runtime ? runtime.ops.records.unsent({ includeImages: true }) : [];
+  const signature = `${modes.panel_open}|${modes.annotate}|${modes.shot}|${recordsSignature(records)}`;
+  if (signature === lastPanelSignature) return;
+  lastPanelSignature = signature;
+  win.webContents.send(PANEL_CHANGED_CHANNEL, {
+    panel_open: modes.panel_open,
+  } satisfies PanelChangedPayload);
+}
 
 const lifecycle = new Lifecycle({
   app,
@@ -220,7 +276,11 @@ async function closeWindow(): Promise<void> {
 
 app.whenReady().then(async () => {
   handleUiProtocol(staticDir);
-  registerWindowIpc();
+  registerWindowIpc({
+    getApiConfig: () => ({ port: transport?.port ?? 0, token: args.token }),
+    // 「打开文件夹」只允许下载目录与历史分组目录（面板传入的路径来自 /api/downloads 快照）。
+    getDownloadRoots: () => runtime?.ops.downloads.roots() ?? [],
+  });
   allowMediaPermissions();
 
   try {
@@ -256,6 +316,79 @@ app.whenReady().then(async () => {
           throw new AppError("browser_closed", BROWSER_CLOSED_MESSAGE, 200);
         }
         return runtime.ops.execute(command, body, signal);
+      },
+      annotateToggle: async () => {
+        const ops = currentOps();
+        const annotate = ops.annotate.toggleAnnotate();
+        pushPanelChanged();
+        return { annotate };
+      },
+      annotateState: async () => currentOps().annotate.state(),
+      annotateRecords: async (body) => {
+        const includeImages = body.includeImages === true;
+        return currentOps().records.list({ includeImages });
+      },
+      annotateNote: async (body) => {
+        const index = Number(body.index);
+        if (!Number.isInteger(index)) throw new AppError("bad_request", "index must be an integer", 200);
+        if (typeof body.note !== "string") throw new AppError("bad_request", "note must be a string", 200);
+        currentOps().records.setNote(index, body.note);
+        pushPanelChanged();
+        return { updated: true };
+      },
+      annotateDelete: async (body) => {
+        const index = Number(body.index);
+        if (!Number.isInteger(index)) throw new AppError("bad_request", "index must be an integer", 200);
+        const records = currentOps().records.remove(index);
+        pushPanelChanged();
+        return { records };
+      },
+      annotateClear: async () => {
+        const count = currentOps().records.clear();
+        pushPanelChanged();
+        return { count };
+      },
+      annotateSend: async () => {
+        const result = currentOps().records.send();
+        pushPanelChanged();
+        if (result.count > 0) void notifier.notify(result.count);
+        return { count: result.count };
+      },
+      annotateConsumeSent: async () => ({ records: currentOps().records.consumeSent() }),
+      panelState: async () => {
+        const ops = currentOps();
+        const modes = ops.annotate.state();
+        return {
+          records: ops.records.unsent({ includeImages: true }),
+          modes: { annotate: modes.annotate, shot: modes.shot },
+          panel_open: modes.panel_open,
+        };
+      },
+      panelCmd: async (body) => {
+        const cmd = typeof body.cmd === "string" ? body.cmd : "";
+        if (!cmd) throw new AppError("bad_request", "cmd is required", 200);
+        const ops = currentOps();
+        const result = await ops.annotate.command(cmd);
+        pushPanelChanged();
+        notifyWhenSent(result);
+        return result;
+      },
+      overlayMode: async (body) => {
+        const mode = body.mode;
+        if (mode !== "none" && mode !== "annotate" && mode !== "shot") {
+          throw new AppError("bad_request", "mode must be none/annotate/shot", 200);
+        }
+        const state = currentOps().annotate.setMode(mode);
+        pushPanelChanged();
+        return state;
+      },
+      overlayState: async () => currentOps().annotate.state(),
+      overlayNotify: async (body) => {
+        const result = await currentOps().annotate.notify(body);
+        // 记录新增/改备注/截图保存都会改面板列表，统一推一次（锁外）。
+        pushPanelChanged();
+        notifyWhenSent(result);
+        return result;
       },
     },
   });

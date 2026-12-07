@@ -27,6 +27,8 @@ export function createHostWindow(options: HostWindowOptions): BrowserWindow {
       nodeIntegration: false,
       sandbox: true,
       webviewTag: true,
+      // 宿主页可能被其它窗口遮挡；不让它进入后台节流（否则定时器/轮询也被降速）。
+      backgroundThrottling: false,
     },
   });
 
@@ -49,6 +51,8 @@ export function createHostWindow(options: HostWindowOptions): BrowserWindow {
     webPreferences.nodeIntegration = false;
     webPreferences.contextIsolation = true;
     webPreferences.sandbox = true;
+    // 页面可能被遮挡：保持可见态调度，避免后台节流改变页面行为（定时器/动画/输入）。
+    webPreferences.backgroundThrottling = false;
     // 与下载采集、宿主页 partition 属性保持一致；否则 will-download 收不到。
     webPreferences.partition = PAGE_PARTITION;
   });

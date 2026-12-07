@@ -15,6 +15,20 @@ export interface RouterContext {
   closeSession(): Promise<unknown>;
   setNotifyUrl(body: Record<string, unknown>): Promise<unknown>;
   execute(command: OpsCommand, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
+  /** 视图 API：批注/面板/覆盖层（只暴露视图状态与动作，不转发任意命令）。 */
+  annotateToggle(): Promise<unknown>;
+  annotateState(): Promise<unknown>;
+  annotateRecords(body: Record<string, unknown>): Promise<unknown>;
+  annotateNote(body: Record<string, unknown>): Promise<unknown>;
+  annotateDelete(body: Record<string, unknown>): Promise<unknown>;
+  annotateClear(): Promise<unknown>;
+  annotateSend(): Promise<unknown>;
+  annotateConsumeSent(): Promise<unknown>;
+  panelState(): Promise<unknown>;
+  panelCmd(body: Record<string, unknown>): Promise<unknown>;
+  overlayMode(body: Record<string, unknown>): Promise<unknown>;
+  overlayState(): Promise<unknown>;
+  overlayNotify(body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
 }
 
 /** 路径 → Ops 命令；P1 六条 + P2 第一批十六条 + P2 第二批十三条。 */
@@ -97,6 +111,22 @@ export async function route(
   }
   if (pathname === "/api/notify-url") {
     return { data: await context.setNotifyUrl(asObject(body)) };
+  }
+  // 视图 API：面板 / 覆盖层 / 批注记录
+  if (pathname === "/api/annotate/toggle") return { data: await context.annotateToggle() };
+  if (pathname === "/api/annotate/state") return { data: await context.annotateState() };
+  if (pathname === "/api/annotate/records") return { data: await context.annotateRecords(asObject(body)) };
+  if (pathname === "/api/annotate/note") return { data: await context.annotateNote(asObject(body)) };
+  if (pathname === "/api/annotate/delete") return { data: await context.annotateDelete(asObject(body)) };
+  if (pathname === "/api/annotate/clear") return { data: await context.annotateClear() };
+  if (pathname === "/api/annotate/send") return { data: await context.annotateSend() };
+  if (pathname === "/api/annotate/consume-sent") return { data: await context.annotateConsumeSent() };
+  if (pathname === "/api/panel/state") return { data: await context.panelState() };
+  if (pathname === "/api/panel/cmd") return { data: await context.panelCmd(asObject(body)) };
+  if (pathname === "/api/overlay/mode") return { data: await context.overlayMode(asObject(body)) };
+  if (pathname === "/api/overlay/state") return { data: await context.overlayState() };
+  if (pathname === "/api/overlay/notify") {
+    return { data: await context.overlayNotify(asObject(body), signal) };
   }
   const command = COMMAND_ROUTES[pathname];
   if (command) {

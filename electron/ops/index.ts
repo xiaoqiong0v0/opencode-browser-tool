@@ -7,8 +7,10 @@ import {
   type OpsCommand,
   type OpsContext,
 } from "../shared/types.js";
+import { createAnnotateStore, type AnnotateStore } from "./annotate.js";
 import { click } from "./click.js";
 import { createDownloadStore, type DownloadStore } from "./downloads.js";
+import { createAnnotationRecordStore, type AnnotationRecordStore } from "./records.js";
 import { customUserAgent, setDevice } from "./device.js";
 import {
   accessibility,
@@ -36,7 +38,11 @@ export interface OpsRuntime {
   readonly logs: LogStore;
   readonly downloads: DownloadStore;
   readonly inject: InjectStore;
-  /** 关闭会话：释放日志缓冲 + 强制落盘下载历史。 */
+  /** 批注/截图记录仓（面板/覆盖层/工具共用同一份业务真源）。 */
+  readonly records: AnnotationRecordStore;
+  /** 批注/截图模式状态机与元素命中。 */
+  readonly annotate: AnnotateStore;
+  /** 关闭会话：释放日志缓冲 + 强制落盘下载历史 + 退出批注/截图模式。 */
   closeSession(): Json;
 }
 
@@ -105,6 +111,8 @@ export function createOps(context: OpsContext, options: OpsOptions = {}): OpsRun
     logger,
     clock: context.clock,
   });
+  const records = createAnnotationRecordStore();
+  const annotate = createAnnotateStore({ driver, records });
   const roots = options.uploadRoots;
 
   const handlers: Record<OpsCommand, Handler> = {
@@ -162,10 +170,13 @@ export function createOps(context: OpsContext, options: OpsOptions = {}): OpsRun
     logs,
     downloads,
     inject,
+    records,
+    annotate,
     closeSession(): Json {
       logs.clearAll();
       downloads.closeSession();
       inject.close();
+      annotate.reset();
       return { closed: true };
     },
     async execute(command: OpsCommand, args: Record<string, unknown>, signal?: AbortSignal): Promise<Json> {

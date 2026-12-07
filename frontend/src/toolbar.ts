@@ -18,9 +18,7 @@ import {
   Square,
   X,
 } from "lucide";
-import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { listen } from "@tauri-apps/api/event";
+import { btInvoke, btListen, btWindow } from "./bt-api";
 import { initTheme } from "./theme";
 import { postApi } from "./api-client";
 import { countInProgressDownloads, downloadEventTitle, downloadsBadgeText, isDownloadStart } from "./download-badge";
@@ -97,9 +95,9 @@ class Toolbar {
 
   /** 事件驱动:监听 Rust 广播的标签状态变化(后台统一检测,有变更才发送) */
   private async init(): Promise<void> {
-    await listen<ToolbarState>("tabs-changed", (e) => this.update(e.payload));
+    await btListen<ToolbarState>("tabs-changed", (e) => this.update(e.payload));
     // 监听批注/截图模式状态(按钮激活态同步)
-    void listen<{ annotate: boolean; shot: boolean }>("annotate-state", (e) => {
+    void btListen<{ annotate: boolean; shot: boolean }>("annotate-state", (e) => {
       this.btnAnnotate.classList.toggle("active", !!e.payload?.annotate);
       this.btnShot.classList.toggle("active", !!e.payload?.shot);
     });
@@ -124,7 +122,7 @@ class Toolbar {
 
   private async refresh(): Promise<void> {
     try {
-      const st = await invoke<ToolbarState>("toolbar_state");
+      const st = await btInvoke<ToolbarState>("toolbar_state");
       this.update(st);
     } catch {
       // 服务未就绪时忽略
@@ -139,7 +137,7 @@ class Toolbar {
    */
   private async initDownloads(): Promise<void> {
     try {
-      await listen("downloads-changed", (e) => this.onDownloadsChanged(e.payload));
+      await btListen("downloads-changed", (e) => this.onDownloadsChanged(e.payload));
     } catch (err) {
       console.warn("[toolbar] downloads-changed unavailable:", err);
     }
@@ -238,7 +236,7 @@ class Toolbar {
       if (e.key !== "Enter") return;
       const url = this.addr.value.trim();
       if (!url) return;
-      void invoke("toolbar_navigate", { url }).then(() => {
+      void btInvoke("toolbar_navigate", { url }).then(() => {
         // 导航后失焦 + 刷新:显示补全协议后的完整 URL
         this.addr.blur();
         void this.refresh();
@@ -257,44 +255,44 @@ class Toolbar {
     });
     // 面板浮层开关
     this.btnPanel.addEventListener("click", () => {
-      void invoke<boolean>("toolbar_toggle_panel").then((open) => {
+      void btInvoke<boolean>("toolbar_toggle_panel").then((open) => {
         this.btnPanel.classList.toggle("active", open);
       });
     });
     // 批注模式快捷按钮(免开面板)
     this.btnAnnotate.addEventListener("click", () => {
-      void invoke<boolean>("panel_cmd", { cmd: "toggle-annotate" }).then((on) => {
+      void btInvoke<boolean>("panel_cmd", { cmd: "toggle-annotate" }).then((on) => {
         this.btnAnnotate.classList.toggle("active", on);
       });
     });
     // 截图快捷按钮(立即截全屏,不进模式)
     this.btnShot.addEventListener("click", () => {
-      void invoke<boolean>("panel_cmd", { cmd: "shot-now" }).then(() => {
+      void btInvoke<boolean>("panel_cmd", { cmd: "shot-now" }).then(() => {
         // 如果面板开着,关闭它(截图预览在 overlay 显示)
         if (this.state.panel_open) {
-          void invoke<boolean>("toolbar_toggle_panel");
+          void btInvoke<boolean>("toolbar_toggle_panel");
         }
       });
     });
     // 下载按钮:Rust 负责显示面板 + 广播 downloads-view-requested(旧 shell 无此命令时只告警)
     this.btnDownloads.addEventListener("click", () => {
-      void invoke("panel_show_downloads").catch((e) => {
+      void btInvoke("panel_show_downloads").catch((e) => {
         console.warn("[toolbar] panel_show_downloads failed:", e);
       });
     });
     // 新建标签
     document.getElementById("btn-add")!.addEventListener("click", () => {
-      void invoke("toolbar_new_tab", {}).then(() => void this.refresh());
+      void btInvoke("toolbar_new_tab", {}).then(() => void this.refresh());
     });
     // 后退/前进/刷新
     document.getElementById("btn-back")!.addEventListener("click", () => {
-      void invoke("toolbar_go_back").then(() => void this.refresh());
+      void btInvoke("toolbar_go_back").then(() => void this.refresh());
     });
     document.getElementById("btn-forward")!.addEventListener("click", () => {
-      void invoke("toolbar_go_forward").then(() => void this.refresh());
+      void btInvoke("toolbar_go_forward").then(() => void this.refresh());
     });
     document.getElementById("btn-reload")!.addEventListener("click", () => {
-      void invoke("toolbar_reload").then(() => void this.refresh());
+      void btInvoke("toolbar_reload").then(() => void this.refresh());
     });
     // 标签折叠:左右滚动
     document.getElementById("tab-scroll-left")!.addEventListener("click", () => {
@@ -304,7 +302,7 @@ class Toolbar {
       this.tabsEl.scrollBy({ left: 160, behavior: "smooth" });
     });
     // 窗口控制按钮(无系统标题栏)
-    const win = getCurrentWindow();
+    const win = btWindow();
     const maxBtn = document.getElementById("win-max") as HTMLDivElement;
     const updateMaxIcon = async () => {
       try {
@@ -360,7 +358,7 @@ class Toolbar {
       close.innerHTML = '<i data-lucide="x"></i>';
       close.addEventListener("click", (e) => {
         e.stopPropagation();
-        void invoke("toolbar_close_tab", { id: t.id }).then(() => void this.refresh());
+        void btInvoke("toolbar_close_tab", { id: t.id }).then(() => void this.refresh());
       });
       top.appendChild(close);
 
@@ -373,7 +371,7 @@ class Toolbar {
 
       chip.addEventListener("click", () => {
         if (t.id !== this.state.active) {
-          void invoke("toolbar_switch_tab", { id: t.id }).then(() => void this.refresh());
+          void btInvoke("toolbar_switch_tab", { id: t.id }).then(() => void this.refresh());
         }
       });
       this.tabsEl.appendChild(chip);
