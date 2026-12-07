@@ -9,6 +9,8 @@ export interface LifecycleDeps {
   getWindow(): BrowserWindow | null;
   getDriver(): Driver | null;
   getPort(): number;
+  /** 初始建窗/Driver 失败原因；用于 /api/status 如实反映启动错误。 */
+  getStartupError?(): string | null;
   /** 关闭/退出前强制落盘下载历史（插件从不调 /api/close-session）。 */
   flushDownloads?(): void;
   stopTransport(): Promise<void>;
@@ -24,6 +26,7 @@ export class Lifecycle {
   async status(): Promise<StatusPayload> {
     const driver = this.deps.getDriver();
     const win = this.deps.getWindow();
+    const startupError = this.deps.getStartupError?.() ?? null;
     const tabs = driver && driver.isReady() ? driver.tabs.list() : [];
     const active = tabs.find((tab) => tab.active);
     return {
@@ -34,6 +37,7 @@ export class Lifecycle {
       title: win && !win.isDestroyed() ? win.getTitle() : this.deps.title,
       tabs: tabs.length,
       installing: {},
+      ...(startupError ? { error: startupError } : {}),
     };
   }
 

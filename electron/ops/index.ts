@@ -9,6 +9,7 @@ import {
 } from "../shared/types.js";
 import { click } from "./click.js";
 import { createDownloadStore, type DownloadStore } from "./downloads.js";
+import { customUserAgent, setDevice } from "./device.js";
 import {
   accessibility,
   dropdownOptions,
@@ -20,17 +21,21 @@ import { evaluate } from "./evaluate.js";
 import { assertResponse, expectResponse } from "./expect.js";
 import { iframeClick, iframeFill } from "./iframe.js";
 import { clear, fill, hover, pressKey, scroll, scrollToElement, select, typeText } from "./input.js";
+import { createInjectStore, type InjectStore } from "./inject.js";
 import { createLogStore, type LogsConfig, type LogStore } from "./logs.js";
+import { fakeAudio, fakeVideo, type MediaStartup } from "./media.js";
 import { goBack, goForward, navigate, reload } from "./navigate.js";
 import { screenshot } from "./screenshot.js";
 import { clickAndSwitchTab, closeTab, listTabs, newTab, switchTab } from "./tabs.js";
 import { uploadFile, type UploadRoots } from "./upload.js";
 import { visibleText } from "./visible-text.js";
+import { devtools, resize, showNotification } from "./window.js";
 
 export interface OpsRuntime {
   execute(command: OpsCommand, args: Record<string, unknown>, signal?: AbortSignal): Promise<Json>;
   readonly logs: LogStore;
   readonly downloads: DownloadStore;
+  readonly inject: InjectStore;
   /** 关闭会话：释放日志缓冲 + 强制落盘下载历史。 */
   closeSession(): Json;
 }
@@ -42,6 +47,8 @@ export interface OpsOptions {
   logsConfig?: LogsConfig;
   /** 命令行 `--download-dir`（优先级高于会话持久化目录）。 */
   downloadDir?: string;
+  /** 启动时已生效的媒体开关配置（fake_audio/fake_video 判断是否 active）。 */
+  media?: MediaStartup;
 }
 
 const TIMEOUT_MIN_MS = 100;
@@ -92,6 +99,12 @@ export function createOps(context: OpsContext, options: OpsOptions = {}): OpsRun
   const downloads = createDownloadStore(driver.downloads, context.dataDir, logger, {
     commandLineDir: options.downloadDir,
   });
+  const inject = createInjectStore({
+    driver,
+    dataDir: context.dataDir,
+    logger,
+    clock: context.clock,
+  });
   const roots = options.uploadRoots;
 
   const handlers: Record<OpsCommand, Handler> = {
@@ -130,6 +143,14 @@ export function createOps(context: OpsContext, options: OpsOptions = {}): OpsRun
     "go-back": (_args, timeoutMs, signal) => goBack(driver, timeoutMs, signal),
     "go-forward": (_args, timeoutMs, signal) => goForward(driver, timeoutMs, signal),
     reload: (_args, timeoutMs, signal) => reload(driver, timeoutMs, signal),
+    resize: (args, timeoutMs, signal) => resize(driver, args, timeoutMs, signal),
+    "set-device": (args) => setDevice(driver, args),
+    "custom-user-agent": (args) => customUserAgent(driver, args),
+    devtools: (args) => devtools(driver, args),
+    "show-notification": (args) => showNotification(driver, args),
+    inject: (args) => inject.command(args),
+    "fake-audio": async (args) => fakeAudio(args, options.media, context.dataDir),
+    "fake-video": async (args) => fakeVideo(args, options.media, context.dataDir),
   };
 
   function activeTabId(): number {
@@ -140,9 +161,11 @@ export function createOps(context: OpsContext, options: OpsOptions = {}): OpsRun
   return {
     logs,
     downloads,
+    inject,
     closeSession(): Json {
       logs.clearAll();
       downloads.closeSession();
+      inject.close();
       return { closed: true };
     },
     async execute(command: OpsCommand, args: Record<string, unknown>, signal?: AbortSignal): Promise<Json> {

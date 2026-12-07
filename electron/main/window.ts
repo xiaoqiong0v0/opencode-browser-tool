@@ -1,4 +1,5 @@
 import { BrowserWindow } from "electron";
+import { WINDOW_CONTENT_MIN, WINDOW_TOOLBAR_HEIGHT } from "../driver/window.js";
 import { PAGE_PARTITION } from "../shared/types.js";
 
 export interface HostWindowOptions {
@@ -18,8 +19,6 @@ export function createHostWindow(options: HostWindowOptions): BrowserWindow {
     title: options.title,
     width: 1280,
     height: 800,
-    minWidth: 640,
-    minHeight: 480,
     show: true,
     backgroundColor: "#ffffff",
     webPreferences: {
@@ -30,6 +29,20 @@ export function createHostWindow(options: HostWindowOptions): BrowserWindow {
       webviewTag: true,
     },
   });
+
+  // 最小尺寸按窗口外框换算：内容区 360×360 + 工具栏 72，再加上窗口边框开销。
+  const [outerW, outerH] = win.getSize();
+  const [contentW, contentH] = win.getContentSize();
+  if (contentW > 0 && contentH > 0) {
+    const frameW = Math.max(0, outerW - contentW);
+    const frameH = Math.max(0, outerH - contentH);
+    win.setMinimumSize(
+      WINDOW_CONTENT_MIN + frameW,
+      WINDOW_CONTENT_MIN + WINDOW_TOOLBAR_HEIGHT + frameH,
+    );
+  } else {
+    win.setMinimumSize(WINDOW_CONTENT_MIN, WINDOW_CONTENT_MIN + WINDOW_TOOLBAR_HEIGHT);
+  }
 
   win.webContents.on("will-attach-webview", (_event, webPreferences) => {
     delete webPreferences.preload;

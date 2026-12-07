@@ -267,8 +267,12 @@ async function main() {
 
     const closed = await post(baseUrl, token, "/api/close", {});
     check(closed.closed === true, "close returns closed");
-    const exited = await waitForExit(child, 5000);
-    check(exited, "electron process exited after close");
+    const statusAfterClose = await post(baseUrl, token, "/api/status", {});
+    check(statusAfterClose.open === false, "close hides the window without exiting the process");
+    const reopened = await post(baseUrl, token, "/api/open_window", {});
+    check(reopened.opened === true, "open_window reopens the closed window");
+    const statusReopened = await post(baseUrl, token, "/api/status", {});
+    check(statusReopened.open === true && statusReopened.ready === true, "the reopened window is ready again");
   } catch (error) {
     process.stderr.write(`\n--- stdout ---\n${stdout}\n--- stderr ---\n${stderr}\n`);
     throw error;

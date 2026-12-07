@@ -10,6 +10,8 @@ export interface RouteResult {
 export interface RouterContext {
   status(): Promise<unknown>;
   close(): Promise<RouteResult>;
+  /** 唯一开窗入口：已开则聚焦，关闭后重开。 */
+  openWindow(): Promise<unknown>;
   closeSession(): Promise<unknown>;
   setNotifyUrl(body: Record<string, unknown>): Promise<unknown>;
   execute(command: OpsCommand, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
@@ -53,6 +55,17 @@ const COMMAND_ROUTES: Record<string, OpsCommand> = {
   "/api/go-back": "go-back",
   "/api/go-forward": "go-forward",
   "/api/reload": "reload",
+  // P2 第三批 A：窗口 / 设备 / 注入 / 媒体
+  "/api/resize": "resize",
+  "/api/device": "set-device",
+  "/api/device/list": "set-device",
+  "/api/user-agent": "custom-user-agent",
+  "/api/devtools": "devtools",
+  "/api/notify": "show-notification",
+  "/api/inject/rules": "inject",
+  "/api/inject/test": "inject",
+  "/api/media/audio": "fake-audio",
+  "/api/media/video": "fake-video",
 };
 
 function asObject(body: unknown): Record<string, unknown> {
@@ -75,6 +88,9 @@ export async function route(
   }
   if (pathname === "/api/close") {
     return context.close();
+  }
+  if (pathname === "/api/open_window") {
+    return { data: await context.openWindow() };
   }
   if (pathname === "/api/close-session") {
     return { data: await context.closeSession() };

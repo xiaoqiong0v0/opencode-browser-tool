@@ -21,7 +21,10 @@ import { TAB_HOST_CHANNELS, type TabHostCreateRequest } from "../shared/ipc.js";
 import { CommandBus } from "./cdp.js";
 import { createElectronDownloads } from "./downloads.js";
 import { ElectronEventSource } from "./events.js";
+import { PageLoadHook } from "./page-load.js";
+import { ElectronMedia } from "./media.js";
 import { ElectronTarget } from "./target.js";
+import { ElectronWindow } from "./window.js";
 
 /** 宿主页就绪与单个标签挂载的有界等待。 */
 const HOST_READY_TIMEOUT_MS = 15_000;
@@ -35,7 +38,8 @@ interface TabEntry {
   bus: CommandBus;
   events: ElectronEventSource;
   target: ElectronTarget;
-  unsubscribe: () => void;
+  /** 事件桥订阅取消；null 表示当前未订阅（恢复路径据此保持幂等）。 */
+  unsubscribe: (() => void) | null;
   /** 崩溃/销毁后置 false；`pruneGone` 据此移除条目，避免下标错位。 */
   alive: boolean;
 }
@@ -282,22 +286,44 @@ class TabbedDriver implements Driver, TabDriver {
   readonly events = new CompositeEventSource();
   readonly tabs: TabDriver = this;
   readonly downloads: DownloadDriver & { dispose(): void };
+  readonly window: ElectronWindow;
+  readonly media: ElectronMedia;
+  readonly pages: PageLoadHook;
   private readonly entries: TabEntry[] = [];
   private readonly closeHandlers = new Set<(tabId: number) => void>();
+  /** 首个 `did-finish-load` 可能早于条目入表；先缓存 URL，入表后补发。 */
+  private readonly pendingLoads = new Map<number, string>();
   private readonly host: TabHostBridge;
   private active = -1;
   private nextId = 0;
   private closed = false;
 
   constructor(
-    win: BrowserWindow,
+    private readonly win: BrowserWindow,
     private readonly logger: LoggerLike,
     options: TabbedDriverOptions,
   ) {
-    this.host = new TabHostBridge(win.webContents, TAB_ATTACH_TIMEOUT_MS, (guest) =>
-      this.bindWindowOpen(guest),
-    );
+    this.host = new TabHostBridge(win.webContents, TAB_ATTACH_TIMEOUT_MS, (guest, tabId) => {
+      // 必须在 did-attach-webview 时立即挂监听：新建标签的首个 did-finish-load
+      // 往往早于 waitForGuestLoad 返回，晚挂会丢掉首次注入触发。
+      this.bindWindowOpen(guest);
+      this.bindPageLoad(tabId, guest);
+    });
     this.downloads = createElectronDownloads(session.fromPartition(PAGE_PARTITION), options.defaultDirectory, logger);
+    this.window = new ElectronWindow({
+      win,
+      activeContents: () => this.activeEntry()?.contents ?? null,
+      resumeCdp: () => this.resumeActiveCdp(),
+    });
+    this.media = new ElectronMedia({
+      bus: () => {
+        const entry = this.activeEntry();
+        if (!entry) throw new Error("no active tab");
+        return entry.bus;
+      },
+      resize: (width, height) => this.window.resize(width, height),
+    });
+    this.pages = new PageLoadHook((tabId) => this.entries.find((entry) => entry.id === tabId)?.bus);
   }
 
   async initialize(url = "about:blank"): Promise<void> {
@@ -397,7 +423,20 @@ class TabbedDriver implements Driver, TabDriver {
     this.entries.length = 0;
     this.active = -1;
     this.closeHandlers.clear();
+    this.pendingLoads.clear();
+    this.pages.dispose();
     this.host.dispose();
+  }
+
+  /** 关闭 DevTools 后确保 CDP 仍可用；重复调用不得重复订阅事件。 */
+  private async resumeActiveCdp(): Promise<void> {
+    const entry = this.activeEntry();
+    if (!entry || entry.contents.isDestroyed()) return;
+    entry.bus.attach();
+    await entry.events.enable();
+    if (!entry.unsubscribe) {
+      entry.unsubscribe = entry.events.subscribe((event) => this.events.emit(event));
+    }
   }
 
   /** target=_blank/window.open 走这里，不弹新窗口（在 did-attach 时立即安装）。 */
@@ -426,15 +465,23 @@ class TabbedDriver implements Driver, TabDriver {
         bus,
         events,
         target,
-        unsubscribe: () => {},
+        unsubscribe: null,
         alive: true,
       };
       entry.unsubscribe = events.subscribe((event) => this.events.emit(event));
       this.entries.push(entry);
-      contents.once("destroyed", () => this.onEntryGone(entry, "destroyed"));
-      contents.on("render-process-gone", () => this.onEntryGone(entry, "render-process-gone"));
+      // did-attach 时已挂监听；若首个加载事件早于入表，这里补发一次。
+      const pending = this.pendingLoads.get(tabId);
+      if (pending) {
+        this.pendingLoads.delete(tabId);
+        this.pages.notifyLoad(tabId, pending);
+      }
+      const guest = contents;
+      guest.once("destroyed", () => this.onEntryGone(entry, "destroyed"));
+      guest.on("render-process-gone", () => this.onEntryGone(entry, "render-process-gone"));
       return entry;
     } catch (error) {
+      this.pendingLoads.delete(tabId);
       try {
         this.host.close(tabId);
       } catch {
@@ -467,6 +514,21 @@ class TabbedDriver implements Driver, TabDriver {
     }
   }
 
+  /** guest 刚 attach 时立即订阅加载完成；条目未入表则缓存 URL，入表后补发。 */
+  private bindPageLoad(tabId: number, guest: WebContents): void {
+    guest.on("did-finish-load", () => {
+      if (guest.isDestroyed()) return;
+      const loadedUrl = guest.getURL();
+      if (!loadedUrl) return;
+      const entry = this.entries.find((item) => item.id === tabId);
+      if (!entry) {
+        this.pendingLoads.set(tabId, loadedUrl);
+        return;
+      }
+      this.pages.notifyLoad(tabId, loadedUrl);
+    });
+  }
+
   /** 安装窗口打开策略：在 guest 刚 attach 时立即设置，避免页面在加载期自行开窗。 */
   private bindWindowOpen(guest: WebContents): void {
     try {
@@ -486,8 +548,10 @@ class TabbedDriver implements Driver, TabDriver {
     const entry = this.entries[index];
     if (!entry) return;
     entry.alive = false;
-    entry.unsubscribe();
+    entry.unsubscribe?.();
+    entry.unsubscribe = null;
     entry.events.dispose();
+    this.pendingLoads.delete(entry.id);
     try {
       entry.bus.detach();
     } catch (error) {

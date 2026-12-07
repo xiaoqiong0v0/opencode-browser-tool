@@ -3,6 +3,9 @@ import type {
   AxNode,
   AxOptions,
   ConsoleEvent,
+  DeviceApplyResult,
+  DevicePreset,
+  DevtoolsResult,
   DownloadDriver,
   DownloadEvent,
   DownloadState,
@@ -16,11 +19,14 @@ import type {
   HistoryDriver,
   InputDriver,
   Json,
+  MediaDriver,
   NetworkEventData,
   MouseEventInput,
   NavigateResult,
+  PageLoadEvent,
   PendingDownload,
   Point,
+  ResizeResult,
   ScreenshotOptions,
   TabDriver,
   TabInfo,
@@ -29,6 +35,7 @@ import type {
   ViewportDriver,
   ViewportInfo,
   WheelEventInput,
+  WindowDriver,
 } from "../../shared/types.js";
 import { keyDefinition, keyStrokes, modifierBit } from "../../driver/keys.js";
 
@@ -47,6 +54,11 @@ export interface FakeDriverOptions {
   history?: { canBack?: boolean; canForward?: boolean; url?: string };
   downloadDirectory?: string;
   downloadCount?: number;
+  resize?: (width: number, height: number) => ResizeResult | Promise<ResizeResult>;
+  devtools?: (action: "open" | "close" | "toggle") => DevtoolsResult | Promise<DevtoolsResult>;
+  devices?: DevicePreset[];
+  applyDevice?: (name: string) => DeviceApplyResult | Promise<DeviceApplyResult>;
+  injectEvaluate?: (tabId: number, script: string, opts?: EvalOptions) => Json | Promise<Json>;
 }
 
 interface FakeTab {
@@ -62,6 +74,9 @@ export class FakeDriver implements Driver {
   readonly tabs: FakeTabs;
   readonly downloads: FakeDownloads;
   readonly history: FakeHistory;
+  readonly window: FakeWindow;
+  readonly media: FakeMedia;
+  readonly pages: FakeInject;
   private readonly targetDriver: TargetDriver;
   private closed = false;
   private evaluateImpl: (script: string, opts?: EvalOptions) => Json | Promise<Json>;
@@ -84,6 +99,9 @@ export class FakeDriver implements Driver {
     this.tabs = new FakeTabs(record, options);
     this.downloads = new FakeDownloads(record, options);
     this.history = new FakeHistory(record, options);
+    this.window = new FakeWindow(record, options);
+    this.media = new FakeMedia(record, options);
+    this.pages = new FakeInject(record, options);
     const input: InputDriver = {
       mouse: async (event: MouseEventInput) => {
         this.record("input.mouse", event);
@@ -456,5 +474,112 @@ class FakeDownloads implements DownloadDriver {
 
   emit(event: DownloadEvent): void {
     for (const handler of this.handlers) handler(event);
+  }
+}
+
+/** 假窗口壳：记录调用，可按需编排 resize/devtools。 */
+class FakeWindow implements WindowDriver {
+  private open = true;
+
+  constructor(
+    private readonly record: (method: string, args: unknown) => void,
+    private readonly options: FakeDriverOptions,
+  ) {}
+
+  isOpen(): boolean {
+    return this.open;
+  }
+
+  focus(): void {
+    this.record("window.focus", undefined);
+  }
+
+  async resize(width: number, height: number): Promise<ResizeResult> {
+    this.record("window.resize", { width, height });
+    if (this.options.resize) return this.options.resize(width, height);
+    const cw = Math.max(width, 360);
+    const ch = Math.max(height, 360);
+    return {
+      content: { w: cw, h: ch },
+      window: { w: cw, h: ch + 72 },
+      clamped: cw !== width || ch !== height,
+      screenClamped: false,
+    };
+  }
+
+  async devtools(action: "open" | "close" | "toggle"): Promise<DevtoolsResult> {
+    this.record("window.devtools", action);
+    if (this.options.devtools) return this.options.devtools(action);
+    return { open: action !== "close", supported: true };
+  }
+
+  async notice(message: string, type: string): Promise<void> {
+    this.record("window.notice", { message, type });
+  }
+
+  /** 测试辅助：模拟窗口关闭。 */
+  markClosed(): void {
+    this.open = false;
+  }
+}
+
+/** 假设备/UA 原语。 */
+class FakeMedia implements MediaDriver {
+  constructor(
+    private readonly record: (method: string, args: unknown) => void,
+    private readonly options: FakeDriverOptions,
+  ) {}
+
+  presets(): DevicePreset[] {
+    return this.options.devices ?? [
+      { name: "iphone-13", width: 390, height: 844, ua: "iphone-ua" },
+      { name: "desktop-720p", width: 1024, height: 720, ua: null },
+    ];
+  }
+
+  async applyDevice(name: string): Promise<DeviceApplyResult> {
+    this.record("media.applyDevice", name);
+    if (this.options.applyDevice) return this.options.applyDevice(name);
+    const preset = this.presets().find((entry) => entry.name === name);
+    if (!preset) throw new Error(`unknown device: ${name}`);
+    return {
+      device: preset.name,
+      width: preset.width,
+      height: preset.height,
+      content: { w: preset.width, h: preset.height },
+      window: { w: preset.width, h: preset.height + 72 },
+      ua: preset.ua ?? "(default)",
+      uaReset: preset.ua === null,
+      screenClamped: false,
+    };
+  }
+
+  async setUserAgent(ua: string): Promise<void> {
+    this.record("media.setUserAgent", ua);
+  }
+}
+
+/** 假注入原语：记录求值并允许测试主动触发加载事件。 */
+class FakeInject {
+  private readonly handlers = new Set<(event: PageLoadEvent) => void>();
+
+  constructor(
+    private readonly record: (method: string, args: unknown) => void,
+    private readonly options: FakeDriverOptions,
+  ) {}
+
+  onPageLoad(handler: (event: PageLoadEvent) => void): () => void {
+    this.handlers.add(handler);
+    return () => this.handlers.delete(handler);
+  }
+
+  emitLoad(tab: number, url: string): void {
+    for (const handler of [...this.handlers]) handler({ tab, url });
+  }
+
+  async evaluateInTab(tabId: number, script: string, opts?: EvalOptions): Promise<Json> {
+    this.record("inject.evaluate", { tabId, script, opts });
+    if (this.options.injectEvaluate) return this.options.injectEvaluate(tabId, script, opts);
+    return { ok: true } as Json;
   }
 }

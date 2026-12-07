@@ -1,7 +1,9 @@
 import { contextBridge, ipcRenderer, type WebviewTag } from "electron";
 import { createOverlayControl } from "./overlay-control.js";
 import {
+  NOTICE_CHANNEL,
   TAB_HOST_CHANNELS,
+  type NoticePayload,
   type TabHostCreateRequest,
   type TabHostTabRequest,
 } from "../shared/ipc.js";
@@ -74,7 +76,9 @@ function activateTab(tabId: number): void {
   // 未知 id（晚到/已关闭的 activate）不得把所有 webview 都隐藏掉。
   if (!tabs.has(tabId)) return;
   for (const [id, view] of tabs) {
-    view.style.display = id === tabId ? "block" : "none";
+    // 激活标签必须恢复 `<webview>` 自带的 display（flex）；写成 block 会让内部
+    // iframe 丢失弹性高度，guest 视口高度一直停在 150px。
+    view.style.display = id === tabId ? "" : "none";
   }
 }
 
@@ -93,6 +97,26 @@ ipcRenderer.on(TAB_HOST_CHANNELS.activate, (_event, payload: TabHostTabRequest) 
 });
 ipcRenderer.on(TAB_HOST_CHANNELS.close, (_event, payload: TabHostTabRequest) => {
   whenHostReady(() => closeTab(payload?.tabId));
+});
+
+/** show_notification 的宿主视图提示：覆盖层视图上的 toast（自动淡出）。 */
+const NOTICE_VISIBLE_MS = 4000;
+let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+function showNotice(payload: NoticePayload): void {
+  const node = document.getElementById("bt-toast");
+  if (!node) return;
+  node.textContent = payload.message;
+  node.setAttribute("data-type", payload.type || "ok");
+  node.classList.add("show");
+  if (noticeTimer) clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => {
+    node.classList.remove("show");
+    noticeTimer = null;
+  }, NOTICE_VISIBLE_MS);
+}
+
+ipcRenderer.on(NOTICE_CHANNEL, (_event, payload: NoticePayload) => {
+  whenHostReady(() => showNotice(payload));
 });
 
 interface OverlaySelfTest {

@@ -1,5 +1,14 @@
 /** 统一错误类型与文本安全化。 */
 
+/**
+ * 窗口关闭后调用其它命令的指引文案。
+ *
+ * 文案取自插件 i18n `client.browser_closed`（1.16.0），保证与 1.x 模型可见文本一致；
+ * shell 侧不改写文案。
+ */
+export const BROWSER_CLOSED_MESSAGE =
+  "Browser is closed. Call open_window to open it first, then retry.";
+
 /** 业务/传输错误：携带稳定错误码与建议 HTTP 状态。 */
 export class AppError extends Error {
   readonly code: string;

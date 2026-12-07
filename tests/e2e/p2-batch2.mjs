@@ -532,7 +532,14 @@ async function main() {
 
     const closedApp = await api("/api/close", {});
     check(closedApp.closed === true, "close returns closed");
-    check(await waitForExit(child, 8000), "electron process exited after close");
+    const statusAfterClose = await api("/api/status", {});
+    check(statusAfterClose.open === false, "close hides the window without exiting the process");
+    const closedError = await apiFail("/api/evaluate", { script: "1" });
+    check(/Browser is closed\. Call open_window/.test(closedError), "commands after close report the closed guidance");
+    const reopened = await api("/api/open_window", {});
+    check(reopened.opened === true, "open_window reopens the closed window");
+    const statusReopened = await api("/api/status", {});
+    check(statusReopened.open === true && statusReopened.ready === true, "the reopened window is ready again");
   } catch (error) {
     process.stderr.write(`\n--- stdout ---\n${stdout}\n--- stderr ---\n${stderr}\n`);
     throw error;

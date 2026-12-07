@@ -318,6 +318,101 @@ export interface TargetDriver {
   history: HistoryDriver;
 }
 
+/** 内容区（视口）尺寸，逻辑像素。 */
+export interface Size {
+  w: number;
+  h: number;
+}
+
+/** resize 结果：content=视口、window=含工具栏的窗口尺寸。 */
+export interface ResizeResult {
+  content: Size;
+  window: Size;
+  /** 是否被内容区下限（360×360）钳制。 */
+  clamped: boolean;
+  /** 是否被屏幕工作区钳制。 */
+  screenClamped: boolean;
+}
+
+/** DevTools 开关结果；supported=false 表示该平台无法真正关闭。 */
+export interface DevtoolsResult {
+  open: boolean;
+  supported: boolean;
+}
+
+/** 窗口壳原语：只做窗口/视图控制，不承载命令语义。 */
+export interface WindowDriver {
+  isOpen(): boolean;
+  focus(): void;
+  /** 按内容区尺寸调整窗口（窗口高 = 内容高 + 工具栏）。 */
+  resize(width: number, height: number, opts?: { signal?: AbortSignal }): Promise<ResizeResult>;
+  /** 打开/关闭/切换开发者工具；与 CDP attach 冲突由实现内部处理。 */
+  devtools(action: "open" | "close" | "toggle"): Promise<DevtoolsResult>;
+  /** 向宿主视图投递一条提示（message + type），不解析文案。 */
+  notice(message: string, type: string): Promise<void>;
+}
+
+/** 设备预设：内容区（视口）尺寸 + UA；null UA 表示恢复默认。 */
+export interface DevicePreset {
+  name: string;
+  width: number;
+  height: number;
+  /** null 表示恢复默认 UA。 */
+  ua: string | null;
+}
+
+/** 设备应用结果。 */
+export interface DeviceApplyResult {
+  device: string;
+  width: number;
+  height: number;
+  content: Size;
+  window: Size;
+  ua: string;
+  /** 本次是否把 UA 恢复成默认。 */
+  uaReset: boolean;
+  screenClamped: boolean;
+}
+
+/** 媒体/设备原语：设备预设、UA 覆盖、权限放行由实现负责。 */
+export interface MediaDriver {
+  presets(): DevicePreset[];
+  applyDevice(name: string): Promise<DeviceApplyResult>;
+  /** 覆盖后续请求与 navigator.userAgent 的 UA。 */
+  setUserAgent(ua: string): Promise<void>;
+}
+
+/** 页面加载完成事件（注入规则触发点）。 */
+export interface PageLoadEvent {
+  tab: number;
+  url: string;
+}
+
+/** 注入规则原语：加载完成订阅 + 指定 tab 求值。 */
+export interface PageLoadDriver {
+  onPageLoad(handler: (event: PageLoadEvent) => void): () => void;
+  evaluateInTab(tabId: number, script: string, opts?: EvalOptions): Promise<Json>;
+}
+
+/** 模拟麦克风启动配置（启动开关，重启生效）。 */
+export interface FakeAudioConfig {
+  kind: "tone" | "seq" | "dtmf" | "noise" | "audio" | "ambient" | "stop";
+  freq?: number;
+  durMs?: number;
+  notes?: Json;
+  digits?: string;
+  data?: string;
+  loop?: boolean;
+}
+
+/** 模拟摄像头启动配置（启动开关，重启生效）。 */
+export interface FakeVideoConfig {
+  kind: "image" | "video" | "auto" | "stop";
+  data?: string;
+  url?: string;
+  loop?: boolean;
+}
+
 /** Driver 唯一引擎入口。 */
 export interface Driver {
   target(): TargetDriver;
@@ -326,6 +421,12 @@ export interface Driver {
   readonly downloads: DownloadDriver;
   /** 当前激活标签的 history 原语。 */
   readonly history: HistoryDriver;
+  /** 窗口壳原语（尺寸/可见性/DevTools/提示）。 */
+  readonly window: WindowDriver;
+  /** 设备预设与 UA 原语。 */
+  readonly media: MediaDriver;
+  /** 注入规则触发与执行原语。 */
+  readonly pages: PageLoadDriver;
   isReady(): boolean;
   close(): Promise<void>;
 }
@@ -386,6 +487,14 @@ export const OPS_COMMANDS = [
   "go-back",
   "go-forward",
   "reload",
+  "resize",
+  "set-device",
+  "custom-user-agent",
+  "devtools",
+  "show-notification",
+  "inject",
+  "fake-audio",
+  "fake-video",
 ] as const;
 
 export type OpsCommand = (typeof OPS_COMMANDS)[number];
@@ -399,4 +508,6 @@ export interface StatusPayload {
   title?: string;
   tabs?: number;
   installing?: Record<string, never>;
+  /** 初始建窗/Driver 失败原因；正常时为 undefined。 */
+  error?: string;
 }

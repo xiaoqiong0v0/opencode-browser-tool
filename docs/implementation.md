@@ -299,7 +299,25 @@ task 子代理也是会话。直接用子会话 id 作路由键会多开窗口�
 | 层级 | 覆盖层/面板继续是宿主 DOM 兄弟节点，天然位于页面之上；非激活 `<webview>` 只 `display:none`，不需要原生视图栈操作 |
 | 下载 | 仍由 `persist:bt-page` session 的 `will-download` 采集；`will-attach-webview` 强制同一 partition，避免 webview 与下载采集分属两个 session |
 | 流 | console / network 缓冲改为 Ops 侧字节预算（**跨 tab 共享一份总额**）、按 tab 归属、burst/key/none 聚合、出口脱敏；`expect_response` 只记录匹配起点，`assert_response` 优先用自带 pattern、否则复用 `expect_response` 记录的模式（复用的模式只消费一次），两者都没有时明确返回 `matched:false`（`no pattern provided`） |
-| 验证 | `npm run test:ops`（假 Driver，85 用例，含新增 `p2-batch2.test.ts`）与 `tests/e2e/p2-batch2.mjs`（真 Electron + 真页面）双绿；`p1-smoke` / `p2-batch1` 仍绿 |
+| 验证 | `npm run test:ops`（假 Driver，含 `p2-batch2.test.ts`）与 `tests/e2e/p2-batch2.mjs`（真 Electron + 真页面）双绿；`p1-smoke` / `p2-batch1` 仍绿 |
+
+### 4.12 P2 第三批 A（窗口 / 设备 / 注入 / 媒体）落地状态
+
+已落地 10 条命令：`open_window` / `close` / `resize` / `set_device` / `custom_user_agent` / `devtools` / `inject` / `fake_audio` / `fake_video` / `show_notification`；语义对齐 1.x，并由 `tests/e2e/p2-batch3a.mjs` 真机覆盖。
+
+| 项 | 口径 |
+| --- | --- |
+| 窗口尺寸 | `resize` 的宽高是**内容区（视口）**尺寸：窗口高 = 内容高 + 工具栏 72；内容区下限 360×360，超出屏幕工作区时按工作区钳制，返回 `content` / `window` / `clamped` / `screenClamped` 实际值 |
+| 设备预设 | 与 1.x `devices::apply` 同语义：**改窗口内容区到预设尺寸 + 覆盖/恢复 UA**，不用 CDP 视口模拟。`innerWidth/innerHeight` 因此始终等于预设（被下限/工作区钳制时回填实际值并报 `screenClamped`）；`set_device` 与 `resize` 共用同一套窗口口径，不再出现 guest 视口与 `<webview>` 元素尺寸不一致 |
+| 页面载体回归 | `<webview>` 是替换元素，内部 iframe 靠自带 `display:flex` 撑满；激活标签时**不能**写 `display:block`（会让 guest 视口高度永远停在 150px）。非激活标签保持 `display:none`，激活时恢复默认 display（`electron/ui/preload-panel.ts:activateTab`） |
+| `close` | 关闭**窗口**但不退出进程：先 flush 下载历史、释放 Driver，再销毁窗口；此后命令统一报 `Browser is closed. Call open_window to open it first, then retry.`。`open_window` 已开则聚焦，关闭后重建窗口/Driver/Ops |
+| UA | `custom_user_agent` / 设备预设走 `Network.setUserAgentOverride`，对**后续导航**生效；设备预设 `ua=null` 时写空串恢复默认 |
+| DevTools | Electron 原生 `openDevTools({mode:"detach"})`；打开前 detach CDP，关闭后重新 attach + 重订阅事件，`supported` 如实返回 |
+| 注入规则 | 触发点 = guest `did-finish-load`（`electron/driver/page-load.ts`，R3 命名：Driver 层不出现领域词 `inject`）；每个 URL 取命中 `enabled` 规则按 `order` 升序，**每 tab 单批**串行、单条 15s 预算；失败只写 `last` / `failStreak`，连续 3 次自动 `enabled=false`；`rules.json` 临时文件 + `rename` 原子写，执行后重读再写回，避免覆盖端点增删改 |
+| 媒体 | `fake_audio` / `fake_video` 只能走启动开关（Chromium 只在进程启动时读取）：运行期调用持久化 `media/config.json` 并返回「已配置，需重启实例生效」；启动参数已启用同 kind 时返回 `active:true` |
+| 提示 | `show_notification` 由宿主页 `bt:notice` 通道渲染 toast，`type` 缺省 `ok`，不解析文案 |
+
+**验证**：`npm run test:ops`（假 Driver）、`tests/e2e/p2-batch3a.mjs`（10 条命令、独立端口 + 独立 user-data-dir，按 PID 收尾）、`p2-batch2` / `p2-batch1` / `p1-smoke` 与两套 `tsc --noEmit` 全绿。
 
 ## 5. Driver
 

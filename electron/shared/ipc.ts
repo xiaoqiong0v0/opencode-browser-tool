@@ -26,3 +26,12 @@ export interface TabHostCreateRequest {
 export interface TabHostTabRequest {
   tabId: number;
 }
+
+/** 主进程 → 宿主页：覆盖层提示（show_notification）。 */
+export const NOTICE_CHANNEL = "bt:notice";
+
+/** 提示载荷；type 与 1.x 同口径（ok/info/warn/error 等）。 */
+export interface NoticePayload {
+  message: string;
+  type: string;
+}

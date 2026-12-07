@@ -29,7 +29,7 @@
       top: 0;
       left: 0;
       right: 0;
-      height: 48px;
+      height: 72px;
       z-index: 20;
       display: flex;
       align-items: center;
@@ -60,10 +60,10 @@
     /* 宿主页只维护这个容器；每个标签一个 <webview>，由 preload 增删。 */
     #guest {
       position: absolute;
-      top: 48px;
+      top: 72px;
       left: 0;
       width: 100%;
-      height: calc(100% - 48px);
+      height: calc(100% - 72px);
       z-index: 1;
       background: #ffffff;
       overflow: hidden;
@@ -78,7 +78,7 @@
     }
     #bt-panel {
       position: absolute;
-      top: 48px;
+      top: 72px;
       right: 0;
       bottom: 0;
       width: 300px;
@@ -111,6 +111,30 @@
       pointer-events: auto;
       cursor: crosshair;
     }
+    /* show_notification 的宿主视图提示（覆盖层视图上的 toast）。 */
+    #bt-toast {
+      position: fixed;
+      left: 50%;
+      top: 88px;
+      transform: translateX(-50%);
+      z-index: 60;
+      max-width: 70vw;
+      padding: 10px 16px;
+      border-radius: 8px;
+      background: #202124;
+      color: #f1f3f4;
+      font-size: 13px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 120ms ease;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    #bt-toast.show { opacity: 1; }
+    #bt-toast[data-type="error"] { background: #b3261e; }
+    #bt-toast[data-type="warn"] { background: #8a5a00; }
+    #bt-toast[data-type="info"] { background: #174ea6; }
   </style>
 </head>
 <body>
@@ -125,6 +149,7 @@
       <p>P1 placeholder. 面板/工具栏均为宿主 DOM。</p>
     </aside>
     <div id="bt-overlay" role="presentation" aria-hidden="true"></div>
+    <div id="bt-toast" role="status" aria-live="polite"></div>
   </div>
 </body>
 </html>
