@@ -13,6 +13,7 @@
     "test:ops": "node scripts/run-ops-tests.mjs",
     "test:e2e:p1": "node electron/build.mjs && node tests/e2e/p1-smoke.mjs",
     "test:e2e:p2": "node tests/e2e/p2-batch1.mjs",
+    "test:e2e:p2b2": "node tests/e2e/p2-batch2.mjs",
     "typecheck:electron": "tsc -p electron/tsconfig.json --noEmit"
   },
   "keywords": [

@@ -8,7 +8,7 @@ import {
   type OpsContext,
 } from "../shared/types.js";
 import { click } from "./click.js";
-import { createConsoleStore, type ConsoleStore } from "./console-logs.js";
+import { createDownloadStore, type DownloadStore } from "./downloads.js";
 import {
   accessibility,
   dropdownOptions,
@@ -17,25 +17,53 @@ import {
   waitForSelector,
 } from "./dom.js";
 import { evaluate } from "./evaluate.js";
+import { assertResponse, expectResponse } from "./expect.js";
 import { iframeClick, iframeFill } from "./iframe.js";
 import { clear, fill, hover, pressKey, scroll, scrollToElement, select, typeText } from "./input.js";
-import { navigate } from "./navigate.js";
+import { createLogStore, type LogsConfig, type LogStore } from "./logs.js";
+import { goBack, goForward, navigate, reload } from "./navigate.js";
 import { screenshot } from "./screenshot.js";
+import { clickAndSwitchTab, closeTab, listTabs, newTab, switchTab } from "./tabs.js";
 import { uploadFile, type UploadRoots } from "./upload.js";
 import { visibleText } from "./visible-text.js";
 
 export interface OpsRuntime {
   execute(command: OpsCommand, args: Record<string, unknown>, signal?: AbortSignal): Promise<Json>;
-  readonly consoleStore: ConsoleStore;
+  readonly logs: LogStore;
+  readonly downloads: DownloadStore;
+  /** 关闭会话：释放日志缓冲 + 强制落盘下载历史。 */
+  closeSession(): Json;
 }
 
 export interface OpsOptions {
   /** upload_file 允许的根目录与相对路径基准；缺省不做边界校验（仅单测）。 */
   uploadRoots?: UploadRoots;
+  /** 日志缓冲配置（单测可覆盖；缺省读环境变量）。 */
+  logsConfig?: LogsConfig;
+  /** 命令行 `--download-dir`（优先级高于会话持久化目录）。 */
+  downloadDir?: string;
 }
 
 const TIMEOUT_MIN_MS = 100;
 const TIMEOUT_MAX_MS = 60_000;
+
+/** 参与 phase=action:<cmd> 归因的命令（查询类不参与，避免噪声）。 */
+const ACTION_COMMANDS: ReadonlySet<OpsCommand> = new Set([
+  "click",
+  "fill",
+  "clear",
+  "select",
+  "hover",
+  "press-key",
+  "type",
+  "upload-file",
+  "iframe-click",
+  "iframe-fill",
+  "scroll",
+  "scroll-to-element",
+  "wait-for-selector",
+  "click-switch-tab",
+]);
 
 function resolveTimeout(args: Record<string, unknown>, fallback: number): number {
   const raw = Number(args.timeout);
@@ -60,7 +88,10 @@ type Handler = (
 export function createOps(context: OpsContext, options: OpsOptions = {}): OpsRuntime {
   const driver: Driver = context.driver;
   const logger: LoggerLike = context.logger;
-  const consoleStore = createConsoleStore(driver);
+  const logs = createLogStore(driver, { config: options.logsConfig, clock: context.clock });
+  const downloads = createDownloadStore(driver.downloads, context.dataDir, logger, {
+    commandLineDir: options.downloadDir,
+  });
   const roots = options.uploadRoots;
 
   const handlers: Record<OpsCommand, Handler> = {
@@ -69,7 +100,7 @@ export function createOps(context: OpsContext, options: OpsOptions = {}): OpsRun
     evaluate: (args, timeoutMs, signal) => evaluate(driver, args, timeoutMs, signal),
     click: (args, timeoutMs, signal) => click(driver, args, timeoutMs, signal),
     "visible-text": (args, timeoutMs, signal) => visibleText(driver, args, timeoutMs, signal),
-    "console-logs": async (args) => consoleStore.read(args),
+    "console-logs": async (args) => logs.readConsole(args),
     fill: (args, timeoutMs, signal) => fill(driver, args, timeoutMs, signal),
     clear: (args, timeoutMs, signal) => clear(driver, args, timeoutMs, signal),
     select: (args, timeoutMs, signal) => select(driver, args, timeoutMs, signal),
@@ -86,10 +117,34 @@ export function createOps(context: OpsContext, options: OpsOptions = {}): OpsRun
     "upload-file": (args, timeoutMs, signal) => uploadFile(driver, args, timeoutMs, signal, roots),
     accessibility: (args, timeoutMs, signal) => accessibility(driver, args, timeoutMs, signal),
     "wait-for-selector": (args, timeoutMs, signal) => waitForSelector(driver, args, timeoutMs, signal),
+    tabs: async () => listTabs(driver),
+    "tabs-new": async (args) => newTab(driver, args),
+    "tabs-switch": async (args) => switchTab(driver, args),
+    "tabs-close": async (args) => closeTab(driver, args),
+    "click-switch-tab": (args, timeoutMs, signal) => clickAndSwitchTab(driver, args, timeoutMs, signal),
+    "network-logs": async (args) => logs.readNetwork(args),
+    "expect-response": async (args) => expectResponse(logs, args),
+    "assert-response": async (args, _timeoutMs, signal) => assertResponse(logs, args, signal),
+    downloads: async (args) => downloads.command(args),
+    "download-dir": async (args) => downloads.dirCommand(args),
+    "go-back": (_args, timeoutMs, signal) => goBack(driver, timeoutMs, signal),
+    "go-forward": (_args, timeoutMs, signal) => goForward(driver, timeoutMs, signal),
+    reload: (_args, timeoutMs, signal) => reload(driver, timeoutMs, signal),
   };
 
+  function activeTabId(): number {
+    const active = driver.tabs.list().find((tab) => tab.active);
+    return active?.id ?? 0;
+  }
+
   return {
-    consoleStore,
+    logs,
+    downloads,
+    closeSession(): Json {
+      logs.clearAll();
+      downloads.closeSession();
+      return { closed: true };
+    },
     async execute(command: OpsCommand, args: Record<string, unknown>, signal?: AbortSignal): Promise<Json> {
       const handler = handlers[command];
       if (!handler) throw new AppError("not_found", `unknown command: ${command}`, 404);
@@ -97,7 +152,12 @@ export function createOps(context: OpsContext, options: OpsOptions = {}): OpsRun
       // 已取消的请求不再进入页面执行。
       if (signal?.aborted) throw new AppError("canceled", `command canceled: ${command}`, 200);
       logger.debug(`execute ${command}`);
-      return handler(args, timeoutMs, signal);
+      const action = ACTION_COMMANDS.has(command) ? logs.beginAction(activeTabId(), command) : null;
+      try {
+        return await handler(args, timeoutMs, signal);
+      } finally {
+        if (action) logs.endAction(action);
+      }
     },
   };
 }

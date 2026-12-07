@@ -5,6 +5,7 @@ import type {
   EvalOptions,
   FileDriver,
   FileInputOptions,
+  HistoryDriver,
   InputDriver,
   Json,
   NavigateResult,
@@ -18,7 +19,7 @@ import { ElectronDom } from "./dom.js";
 import { ElectronFrames } from "./frame.js";
 import { ElectronInput } from "./input.js";
 import { evaluateScript } from "./runtime.js";
-import { capture } from "./screenshot.js";
+import { capture, captureNative } from "./screenshot.js";
 import { ElectronViewport } from "./viewport.js";
 
 interface NavigateResponse {
@@ -33,12 +34,13 @@ export class ElectronTarget implements TargetDriver {
   readonly viewport: ViewportDriver;
   readonly frames: ElectronFrames;
   readonly files: ElectronFiles;
+  readonly history: HistoryDriver;
   private readonly dom: ElectronDom;
   private readonly ax: ElectronAccessibility;
 
   constructor(
     private readonly bus: CommandBus,
-    contents: WebContents,
+    private readonly contents: WebContents,
   ) {
     this.input = new ElectronInput(bus, contents);
     this.viewport = new ElectronViewport(bus);
@@ -46,6 +48,7 @@ export class ElectronTarget implements TargetDriver {
     this.frames = new ElectronFrames(bus);
     this.ax = new ElectronAccessibility(bus);
     this.files = new ElectronFiles(this.dom);
+    this.history = new ElectronHistory(contents);
   }
 
   evaluate(script: string, opts: EvalOptions = {}): Promise<Json> {
@@ -53,6 +56,8 @@ export class ElectronTarget implements TargetDriver {
   }
 
   screenshot(opts: ScreenshotOptions = {}): Promise<Uint8Array> {
+    // 无 clip 时走 Electron 原生截屏：webview guest 下 CDP 截屏可能不产出帧。
+    if (!opts.clip) return captureNative(this.contents, opts);
     return capture(this.bus, opts);
   }
 
@@ -76,6 +81,32 @@ export class ElectronTarget implements TargetDriver {
       loaderId: response.loaderId,
       errorText: response.errorText,
     };
+  }
+}
+
+/** history 原语：直接使用 Electron 的导航历史（无历史时明确报错）。 */
+class ElectronHistory implements HistoryDriver {
+  constructor(private readonly contents: WebContents) {}
+
+  async back(): Promise<{ url?: string }> {
+    if (!this.contents.navigationHistory.canGoBack()) {
+      throw new Error("no previous history entry");
+    }
+    this.contents.navigationHistory.goBack();
+    return { url: this.contents.getURL() };
+  }
+
+  async forward(): Promise<{ url?: string }> {
+    if (!this.contents.navigationHistory.canGoForward()) {
+      throw new Error("no next history entry");
+    }
+    this.contents.navigationHistory.goForward();
+    return { url: this.contents.getURL() };
+  }
+
+  async reload(): Promise<{ url?: string }> {
+    this.contents.reload();
+    return { url: this.contents.getURL() };
   }
 }
 

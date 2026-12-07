@@ -1,4 +1,4 @@
-import type { ConsoleEvent, DriverEvent, DriverEventSource } from "../shared/types.js";
+import type { ConsoleEvent, DriverEvent, DriverEventSource, NetworkEventData } from "../shared/types.js";
 import type { CommandBus } from "./cdp.js";
 
 interface RemoteObject {
@@ -37,6 +37,54 @@ interface LogEntryParams {
   };
 }
 
+interface NetworkRequestParams {
+  requestId?: string;
+  type?: string;
+  initiator?: {
+    type?: string;
+    url?: string;
+    lineNumber?: number;
+    stack?: { callFrames?: Array<{ url?: string; lineNumber?: number }> };
+  };
+  request?: {
+    method?: string;
+    url?: string;
+    headers?: { [key: string]: unknown };
+  };
+  timestamp?: number;
+}
+
+interface NetworkResponseParams {
+  requestId?: string;
+  type?: string;
+  response?: {
+    url?: string;
+    status?: number;
+    headers?: { [key: string]: unknown };
+    mimeType?: string;
+  };
+  timestamp?: number;
+}
+
+interface NetworkFailedParams {
+  requestId?: string;
+  errorText?: string;
+  timestamp?: number;
+}
+
+interface FrameNavigatedParams {
+  frame?: { id?: string; parentId?: string; url?: string };
+}
+
+interface PendingRequest {
+  method: string;
+  url: string;
+  resourceType: string;
+  initiator: string;
+  startTs: number;
+  headers: Array<[string, string]>;
+}
+
 /** 把 CDP RemoteObject 转成可读文本，不依赖页面注入。 */
 function remoteText(value: RemoteObject | undefined): string {
   if (!value) return "";
@@ -56,18 +104,66 @@ function normalizeLevel(raw: string | undefined): string {
   const level = (raw ?? "log").toLowerCase();
   if (level === "warning") return "warn";
   if (level === "verbose") return "debug";
+  if (level === "assert") return "error";
   return level;
+}
+
+/** CDP 资源类型 → 契约 type。 */
+export function normalizeNetworkType(raw: string | undefined): string {
+  switch ((raw ?? "other").toLowerCase()) {
+    case "document":
+      return "doc";
+    case "xhr":
+      return "xhr";
+    case "fetch":
+      return "fetch";
+    case "script":
+      return "script";
+    case "image":
+      return "image";
+    case "font":
+      return "font";
+    default:
+      return "other";
+  }
+}
+
+/** CDP Initiator → `<type> <url>:<line>`（脚本栈优先取首帧）。 */
+export function initiatorText(init: NetworkRequestParams["initiator"]): string {
+  if (!init) return "other";
+  const type = init.type ?? "other";
+  const frame = init.stack?.callFrames?.[0];
+  const frameUrl = frame?.url ?? "";
+  const url = frameUrl || init.url || "";
+  const line = frameUrl ? frame?.lineNumber ?? 0 : init.lineNumber ?? 0;
+  return url ? `${type} ${url}:${line}` : "other";
+}
+
+/** headers 对象（值可能是字符串/数组）→ 扁平对列表。 */
+function headerPairs(raw: { [key: string]: unknown } | undefined): Array<[string, string]> {
+  if (!raw) return [];
+  const out: Array<[string, string]> = [];
+  for (const [key, value] of Object.entries(raw)) {
+    if (Array.isArray(value)) out.push([key, value.map(String).join(", ")]);
+    else out.push([key, String(value)]);
+  }
+  return out;
 }
 
 /**
  * 引擎事件源：只把 CDP 事件转成稳定的 DriverEvent，不做过滤/聚合/持久化。
- * 过滤、预算、分组属于 Ops。
+ * 过滤、预算、分组、脱敏属于 Ops。
  */
 export class ElectronEventSource implements DriverEventSource {
   private readonly handlers = new Set<(event: DriverEvent) => void>();
+  private readonly pending = new Map<string, PendingRequest>();
   private unsubscribeMessages: (() => void) | null = null;
+  private mainFrameId = "";
 
-  constructor(private readonly bus: CommandBus) {}
+  constructor(
+    private readonly bus: CommandBus,
+    private readonly tabId = 0,
+  ) {}
 
   /** 启用事件域并开始转发；失败向上抛，不静默降级。 */
   async enable(): Promise<void> {
@@ -75,6 +171,7 @@ export class ElectronEventSource implements DriverEventSource {
     await this.bus.send("Runtime.enable");
     await this.bus.send("Log.enable");
     await this.bus.send("Page.enable");
+    await this.bus.send("Network.enable");
     this.unsubscribeMessages = this.bus.onMessage((method, params) => {
       this.handleMessage(method, params);
     });
@@ -88,6 +185,7 @@ export class ElectronEventSource implements DriverEventSource {
   dispose(): void {
     this.unsubscribeMessages?.();
     this.unsubscribeMessages = null;
+    this.pending.clear();
     this.handlers.clear();
   }
 
@@ -114,6 +212,7 @@ export class ElectronEventSource implements DriverEventSource {
         source: frame?.url || frame?.functionName || "console",
         url: frame?.url,
         line: typeof frame?.lineNumber === "number" ? frame.lineNumber + 1 : undefined,
+        tab: this.tabId,
       };
       this.emit(event);
       return;
@@ -121,14 +220,17 @@ export class ElectronEventSource implements DriverEventSource {
     if (method === "Log.entryAdded") {
       const entry = (raw as LogEntryParams).entry;
       if (!entry) return;
+      const source = entry.source ?? "log";
       this.emit({
         type: "console",
         level: normalizeLevel(entry.level),
         text: entry.text ?? "",
         timestamp: entry.timestamp ?? Date.now(),
-        source: entry.source ?? "log",
+        source,
         url: entry.url,
         line: entry.lineNumber,
+        tab: this.tabId,
+        internal: source === "violation" || source === "deprecation",
       });
       return;
     }
@@ -143,11 +245,105 @@ export class ElectronEventSource implements DriverEventSource {
         source: "exception",
         url: details?.url,
         line: typeof details?.lineNumber === "number" ? details.lineNumber + 1 : undefined,
+        tab: this.tabId,
       });
       return;
     }
     if (method === "Page.loadEventFired") {
-      this.emit({ type: "load", timestamp: Date.now() });
+      this.emit({ type: "load", timestamp: Date.now(), tab: this.tabId });
+      return;
     }
+    if (method === "Page.frameNavigated") {
+      const frame = (raw as FrameNavigatedParams).frame;
+      if (!frame?.id) return;
+      if (!frame.parentId) {
+        // 主帧导航：首次记录主 frame id，之后只认同一 frame。
+        if (!this.mainFrameId) this.mainFrameId = frame.id;
+        if (frame.id === this.mainFrameId) {
+          this.emit({ type: "navigation", url: frame.url, timestamp: Date.now(), tab: this.tabId });
+        }
+      }
+      return;
+    }
+    if (method === "Network.requestWillBeSent") {
+      this.onRequestStarted(raw as NetworkRequestParams);
+      return;
+    }
+    if (method === "Network.responseReceived") {
+      this.onResponse(raw as NetworkResponseParams);
+      return;
+    }
+    if (method === "Network.loadingFailed") {
+      this.onFailed(raw as NetworkFailedParams);
+      return;
+    }
+    if (method === "Network.loadingFinished") {
+      const requestId = (raw as { requestId?: string }).requestId;
+      if (requestId) this.pending.delete(requestId);
+    }
+  }
+
+  private onRequestStarted(params: NetworkRequestParams): void {
+    const requestId = params.requestId;
+    const url = params.request?.url ?? "";
+    if (!requestId || !url) return;
+    this.pending.set(requestId, {
+      method: params.request?.method ?? "GET",
+      url,
+      resourceType: normalizeNetworkType(params.type),
+      initiator: initiatorText(params.initiator),
+      startTs: Date.now(),
+      headers: headerPairs(params.request?.headers),
+    });
+    if (this.pending.size > 4096) {
+      const oldest = this.pending.keys().next().value;
+      if (oldest) this.pending.delete(oldest);
+    }
+  }
+
+  private onResponse(params: NetworkResponseParams): void {
+    const requestId = params.requestId;
+    const response = params.response;
+    if (!requestId || !response) return;
+    const pending = this.pending.get(requestId);
+    this.pending.delete(requestId);
+    const url = response.url || pending?.url || "";
+    if (!url) return;
+    const headers = [...(pending?.headers ?? []), ...headerPairs(response.headers)];
+    const event: NetworkEventData = {
+      type: "network",
+      method: pending?.method ?? "GET",
+      url,
+      status: typeof response.status === "number" ? response.status : 0,
+      resourceType: pending?.resourceType ?? normalizeNetworkType(params.type),
+      initiator: pending?.initiator ?? "other",
+      durationMs: pending ? Math.max(0, Date.now() - pending.startTs) : 0,
+      timestamp: Date.now(),
+      tab: this.tabId,
+      headers,
+    };
+    this.emit(event);
+  }
+
+  private onFailed(params: NetworkFailedParams): void {
+    const requestId = params.requestId;
+    if (!requestId) return;
+    const pending = this.pending.get(requestId);
+    this.pending.delete(requestId);
+    if (!pending) return;
+    const event: NetworkEventData = {
+      type: "network",
+      method: pending.method,
+      url: pending.url,
+      status: 0,
+      resourceType: pending.resourceType,
+      initiator: pending.initiator,
+      durationMs: Math.max(0, Date.now() - pending.startTs),
+      failure: params.errorText ?? "net::ERR_FAILED",
+      timestamp: Date.now(),
+      tab: this.tabId,
+      headers: pending.headers,
+    };
+    this.emit(event);
   }
 }

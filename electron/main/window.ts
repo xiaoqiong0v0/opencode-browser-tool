@@ -1,15 +1,17 @@
-import type { WebContents } from "electron";
 import { BrowserWindow } from "electron";
+import { PAGE_PARTITION } from "../shared/types.js";
 
 export interface HostWindowOptions {
   preloadPath: string;
   title: string;
-  onGuest: (guest: WebContents) => void;
 }
 
 /**
- * 创建单 BrowserWindow 宿主：宿主 UI 走 bt-ui://app，页面由内嵌 <webview> 承载。
- * 页面 webview 强制 contextIsolation、关闭 nodeIntegration、移除任何 preload。
+ * 创建单 BrowserWindow 宿主：宿主 UI 走 bt-ui://app。
+ *
+ * 页面标签由宿主页里的 `<webview>` 承载（driver/tabs.ts 经 IPC 驱动）；覆盖层与
+ * 面板是宿主 DOM 的兄弟节点，因此天然叠在页面上方。宿主页只保留一个 `#guest`
+ * 容器，具体 webview 由 preload 动态增删。
  */
 export function createHostWindow(options: HostWindowOptions): BrowserWindow {
   const win = new BrowserWindow({
@@ -24,7 +26,6 @@ export function createHostWindow(options: HostWindowOptions): BrowserWindow {
       preload: options.preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
-      // preload 只用 contextBridge/ipcRenderer，沙箱下仍可用（e2e overlay 自检覆盖）。
       sandbox: true,
       webviewTag: true,
     },
@@ -35,11 +36,8 @@ export function createHostWindow(options: HostWindowOptions): BrowserWindow {
     webPreferences.nodeIntegration = false;
     webPreferences.contextIsolation = true;
     webPreferences.sandbox = true;
-  });
-
-  win.webContents.on("did-attach-webview", (_event, guest) => {
-    guest.setWindowOpenHandler(() => ({ action: "deny" }));
-    options.onGuest(guest);
+    // 与下载采集、宿主页 partition 属性保持一致；否则 will-download 收不到。
+    webPreferences.partition = PAGE_PARTITION;
   });
 
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));

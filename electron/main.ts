@@ -1,4 +1,4 @@
-import { app, type BrowserWindow, type WebContents } from "electron";
+import { app, type BrowserWindow } from "electron";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { AppError } from "./shared/errors.js";
@@ -42,14 +42,12 @@ const staticDir = join(__dirname, "static");
  * - 插件 tmp：`--user-data-dir` 是会话数据目录，其下的 `tmp` 即 1.x 的
  *   `getSessionTmpDir(sid)`（未传时回落到 Electron 默认 userData/tmp）。
  */
-function resolveUploadRoots(): UploadRoots {
+function resolveUploadRoots(dataDir: string): UploadRoots {
   const workspace = process.cwd();
-  const userDataDir = args.userDataDir || app.getPath("userData");
-  return { roots: [workspace, join(userDataDir, "tmp")], baseDir: workspace };
+  return { roots: [workspace, join(dataDir, "tmp")], baseDir: workspace };
 }
 
 let win: BrowserWindow | null = null;
-let guestRef: WebContents | null = null;
 let driverRef: Driver | null = null;
 let opsRuntime: OpsRuntime | null = null;
 let transport: TransportServer | null = null;
@@ -63,51 +61,16 @@ const lifecycle = new Lifecycle({
   logger,
   title: args.title,
   getWindow: () => win,
-  getGuest: () => guestRef,
   getDriver: () => driverRef,
   getPort: () => transport?.port ?? 0,
+  // 插件从不调 /api/close-session；关闭/退出前强制落盘下载历史。
+  flushDownloads: () => opsRuntime?.downloads.flush(),
   stopTransport: async () => {
     if (transportStopped) return;
     transportStopped = true;
     await transport?.stop();
   },
 });
-
-async function attachGuest(guest: WebContents): Promise<void> {
-  guestRef = guest;
-  if (opsRuntime || driverRef) {
-    await driverRef?.close().catch(() => {});
-    driverRef = null;
-    opsRuntime = null;
-  }
-  try {
-    const driver = await createElectronDriver(guest, logger);
-    driverRef = driver;
-    opsRuntime = createOps(
-      {
-        driver,
-        logger,
-        clock: () => Date.now(),
-        defaultTimeoutMs: 15_000,
-      },
-      { uploadRoots: resolveUploadRoots() },
-    );
-    logger.info("command runtime ready");
-  } catch (error) {
-    logger.error("attach guest page failed", error);
-  }
-  // 只有当前 guest 被销毁/渲染进程崩溃时才清理；旧 guest 的迟到事件不得关掉新实例。
-  const cleanupGuest = (reason: string): void => {
-    if (guestRef !== guest) return;
-    guestRef = null;
-    logger.warn(`guest ${reason}; clearing page runtime`);
-    void driverRef?.close().catch(() => {});
-    driverRef = null;
-    opsRuntime = null;
-  };
-  guest.once("destroyed", () => cleanupGuest("destroyed"));
-  guest.once("render-process-gone", () => cleanupGuest("render process gone"));
-}
 
 async function runOverlaySelfTest(): Promise<void> {
   if (!win || win.isDestroyed()) return;
@@ -119,16 +82,39 @@ async function runOverlaySelfTest(): Promise<void> {
   }
 }
 
+async function attachDriver(dataDir: string): Promise<void> {
+  if (!win) return;
+  const commandLineDownloadDir = args.downloadDir?.trim() || undefined;
+  try {
+    const driver = await createElectronDriver(win, logger, {
+      defaultDirectory: join(dataDir, "downloads"),
+      initialUrl: "about:blank",
+    });
+    driverRef = driver;
+    opsRuntime = createOps(
+      {
+        driver,
+        logger,
+        clock: () => Date.now(),
+        defaultTimeoutMs: 15_000,
+        dataDir,
+      },
+      { uploadRoots: resolveUploadRoots(dataDir), downloadDir: commandLineDownloadDir },
+    );
+    logger.info("command runtime ready");
+  } catch (error) {
+    logger.error("attach driver failed", error);
+  }
+}
+
 app.whenReady().then(async () => {
   handleUiProtocol(staticDir);
   registerWindowIpc();
 
+  const dataDir = args.userDataDir || app.getPath("userData");
   win = createHostWindow({
     preloadPath: join(__dirname, "preload-panel.cjs"),
     title: args.title,
-    onGuest: (guest) => {
-      void attachGuest(guest);
-    },
   });
 
   if (process.env.BT_P1_OVERLAY_SELFTEST === "1") {
@@ -136,6 +122,8 @@ app.whenReady().then(async () => {
       setTimeout(() => void runOverlaySelfTest(), 300);
     });
   }
+
+  await attachDriver(dataDir);
 
   transport = await startTransport({
     port: args.port,
@@ -145,8 +133,8 @@ app.whenReady().then(async () => {
       status: () => lifecycle.status(),
       close: async () => lifecycle.close(),
       closeSession: async () => {
-        opsRuntime?.consoleStore.clear();
-        return { closed: true };
+        const result = opsRuntime?.closeSession() ?? { closed: true };
+        return result;
       },
       setNotifyUrl: async (body) => {
         const url = typeof body.url === "string" ? body.url : "";
@@ -169,6 +157,11 @@ app.on("window-all-closed", () => {
 });
 
 app.on("will-quit", () => {
+  try {
+    opsRuntime?.downloads.flush();
+  } catch (error) {
+    logger.warn("flush downloads on exit failed", error);
+  }
   void (async () => {
     if (!transportStopped) {
       transportStopped = true;

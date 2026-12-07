@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>P2 Tabs</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; }
+    a, button { display: inline-block; margin: 8px 12px 8px 0; }
+  </style>
+</head>
+<body>
+  <h1>P2 Tabs Fixture</h1>
+  <a id="open-tab" href="/p2-tabs.html?tab=2" target="_blank">open new tab</a>
+  <a id="next-page" href="/p2-tabs.html?page=2">go to page 2</a>
+  <button id="log-btn" onclick="console.log('p2-click-phase')">log in click</button>
+  <div id="network-result">pending</div>
+  <div id="query">none</div>
+  <script>
+    window.__tabsMarker = (window.__tabsMarker || 0) + 1;
+    console.log("p2-tabs-marker", location.search || "root");
+    fetch("/data.json?from=tabs", { headers: { Authorization: "Bearer fixture-secret" } })
+      .then((r) => r.json())
+      .then((data) => {
+        document.getElementById("network-result").textContent = data.ok ? "ok" : "bad";
+      })
+      .catch((error) => {
+        document.getElementById("network-result").textContent = "error: " + error.message;
+      });
+  </script>
+</body>
+</html>

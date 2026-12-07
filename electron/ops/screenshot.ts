@@ -27,8 +27,9 @@ export async function screenshot(
   } else {
     bytes = await driver.target().screenshot({ timeoutMs, signal });
   }
+  const base64 = Buffer.from(bytes).toString("base64");
   return {
-    base64: Buffer.from(bytes).toString("base64"),
+    base64,
     mime: "image/png",
     ...(meta as Record<string, Json>),
   };

@@ -131,15 +131,129 @@ export interface ConsoleEvent {
   source?: string;
   url?: string;
   line?: number;
+  /** 稳定 tab id（跨关闭不重用；Ops 日志缓冲按它归属）。 */
+  tab?: number;
+  /** 浏览器内部日志（violation/deprecation），默认不返回。 */
+  internal?: boolean;
 }
 
 export interface LoadEvent {
   type: "load";
   url?: string;
   timestamp: number;
+  tab?: number;
 }
 
-export type DriverEvent = ConsoleEvent | LoadEvent;
+/** 主 frame 导航事件（用于 phase=load 归因）。 */
+export interface NavigationEvent {
+  type: "navigation";
+  url?: string;
+  timestamp: number;
+  tab?: number;
+}
+
+/** CDP Network 事件归一化后的记录（Ops 只做过滤/聚合/脱敏）。 */
+export interface NetworkEventData {
+  type: "network";
+  method: string;
+  url: string;
+  status: number;
+  /** document→doc；xhr/fetch/script/image/font/other */
+  resourceType: string;
+  initiator: string;
+  durationMs: number;
+  failure?: string;
+  timestamp: number;
+  tab?: number;
+  /** 请求头 + 响应头（原始值；脱敏由 Ops 出口做）。 */
+  headers?: Array<[string, string]>;
+}
+
+export type DriverEvent = ConsoleEvent | LoadEvent | NavigationEvent | NetworkEventData;
+
+/**
+ * 页面标签共用的持久化 session 分区。
+ *
+ * 宿主页 `<webview partition>`、主进程下载采集（`session.fromPartition`）与
+ * `will-attach-webview` 强制项必须一致，否则下载事件收不到。
+ */
+export const PAGE_PARTITION = "persist:bt-page";
+
+/** 标签快照（0 基索引由数组顺序表达）。 */
+export interface TabInfo {
+  id: number;
+  url: string;
+  title: string;
+  icon?: string;
+  errored?: boolean;
+  active: boolean;
+}
+
+/** 标签操作结果。 */
+export interface TabResult {
+  index: number;
+  url: string;
+}
+
+/** 标签生命周期原语（Driver 层实现，Ops 只调用）。 */
+export interface TabDriver {
+  list(): TabInfo[];
+  activeIndex(): number;
+  /** 新建并激活，返回新索引。 */
+  create(url: string): Promise<TabResult>;
+  /** 切换（不重载）；索引越界抛错。 */
+  switchTo(index: number): Promise<TabResult>;
+  /** 关闭指定/当前标签；返回剩余数量与实际激活索引。 */
+  closeTab(index?: number): Promise<{ closed: number; active: number; count: number }>;
+  /** 等待标签数超过 previousCount（click_and_switch_tab 用），超时抛错。 */
+  waitForNewTab(previousCount: number, timeoutMs: number, signal?: AbortSignal): Promise<TabResult>;
+  /** 订阅标签关闭（ops 日志缓冲据此释放对应 tab）。 */
+  onClosed(handler: (tabId: number) => void): () => void;
+}
+
+/** history 原语。 */
+export interface HistoryDriver {
+  back(opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<{ url?: string }>;
+  forward(opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<{ url?: string }>;
+  reload(opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<{ url?: string }>;
+}
+
+export type DownloadState = "progress" | "completed" | "failed" | "canceled";
+
+/** Driver 采集到的下载事件（终态 sticky 由 Ops 负责）。 */
+export interface DownloadEvent {
+  /** start：已确定落盘路径；update：进度；done：终态。 */
+  phase: "start" | "update" | "done";
+  id: string;
+  url: string;
+  filename: string;
+  path: string;
+  totalBytes: number;
+  receivedBytes: number;
+  state: DownloadState;
+  error?: string;
+  startedAt: number;
+}
+
+/** will-download 阶段的待定下载：Ops 决定唯一落盘路径。 */
+export interface PendingDownload {
+  id: string;
+  url: string;
+  suggestedFilename: string;
+  totalBytes: number;
+  setSavePath(path: string): void;
+  cancel(): void;
+}
+
+/** 下载原语：只封装 Electron DownloadItem，不做历史/分组策略。 */
+export interface DownloadDriver {
+  directory(): string;
+  defaultDirectory(): string;
+  setDirectory(dir: string): void;
+  subscribe(handler: (event: DownloadEvent) => void): () => void;
+  onWillDownload(handler: (pending: PendingDownload) => void): () => void;
+  cancel(id: string): boolean;
+}
 
 /** 事件源：订阅返回取消函数。 */
 export interface DriverEventSource {
@@ -200,12 +314,18 @@ export interface TargetDriver {
   screenshot(opts?: ScreenshotOptions): Promise<Uint8Array>;
   navigate(url: string, opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<NavigateResult>;
   accessibility(opts?: AxOptions): Promise<AxNode>;
+  /** 当前目标的 history 原语（无历史时抛错）。 */
+  history: HistoryDriver;
 }
 
 /** Driver 唯一引擎入口。 */
 export interface Driver {
   target(): TargetDriver;
   readonly events: DriverEventSource;
+  readonly tabs: TabDriver;
+  readonly downloads: DownloadDriver;
+  /** 当前激活标签的 history 原语。 */
+  readonly history: HistoryDriver;
   isReady(): boolean;
   close(): Promise<void>;
 }
@@ -225,9 +345,11 @@ export interface OpsContext {
   clock: () => number;
   /** 命令默认超时（毫秒）。 */
   defaultTimeoutMs: number;
+  /** 会话数据目录（下载历史/目录持久化；缺省仅单测）。 */
+  dataDir?: string;
 }
 
-/** Ops 已注册命令（Tool 层命令名与 Ops 入口共用）。P2 第一批追加 16 条。 */
+/** Ops 已注册命令（Tool 层命令名与 Ops 入口共用）。P2 第一批追加 16 条；第二批追加 13 条。 */
 export const OPS_COMMANDS = [
   "navigate",
   "screenshot",
@@ -251,6 +373,19 @@ export const OPS_COMMANDS = [
   "upload-file",
   "accessibility",
   "wait-for-selector",
+  "tabs",
+  "tabs-new",
+  "tabs-switch",
+  "tabs-close",
+  "click-switch-tab",
+  "network-logs",
+  "expect-response",
+  "assert-response",
+  "downloads",
+  "download-dir",
+  "go-back",
+  "go-forward",
+  "reload",
 ] as const;
 
 export type OpsCommand = (typeof OPS_COMMANDS)[number];

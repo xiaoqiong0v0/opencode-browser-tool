@@ -17,7 +17,8 @@ export async function capture(
 ): Promise<Uint8Array> {
   const params: StringMap = {
     format: options.format ?? "png",
-    fromSurface: true,
+    // webview guest 在部分平台上 fromSurface:true 会卡住；仅在需要越界截图时启用。
+    fromSurface: options.beyondViewport === true,
     captureBeyondViewport: options.beyondViewport ?? false,
   };
   if (options.quality !== undefined && options.format === "jpeg") {
@@ -44,4 +45,14 @@ export async function capture(
     signal: options.signal,
   });
   return Buffer.from(response.data, "base64");
+}
+
+/** 原生截图：webview guest 上 CDP 截屏可能不产出帧时使用；不支持越界。 */
+export async function captureNative(
+  contents: import("electron").WebContents,
+  options: ScreenshotOptions = {},
+): Promise<Uint8Array> {
+  const image = await contents.capturePage();
+  if (options.format === "jpeg") return image.toJPEG(options.quality ?? 80);
+  return image.toPNG();
 }

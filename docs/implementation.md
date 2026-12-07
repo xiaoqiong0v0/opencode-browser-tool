@@ -284,9 +284,22 @@ task 子代理也是会话。直接用子会话 id 作路由键会多开窗口�
 | 焦点 | 不做焦点仿真（不注入模拟 focus 的补丁、不依赖窗口前台）；文本/按键因此不受窗口焦点影响 |
 | iframe | 子 frame 用 `Page.createIsolatedWorld` + 隔离世界上下文求值；主世界滚动只是尽力而为，iframe 是否存在以 `frames.resolve` 为准（缺失时透出它的 `iframe not found` 文案） |
 | 坐标 | 子 frame 内取可见中心 + `elementFromPoint` 命中测试，换算到顶层视口坐标后发鼠标事件；被遮挡则在发事件前报错 |
-| 验证 | `npm run test:ops`（假 Driver，71 用例）与 `tests/e2e/p2-batch1.mjs`（真 Electron + 真页面，73 断言）双绿；`p1-smoke` 仍绿（35 断言） |
+| 验证 | `npm run test:ops`（假 Driver）与 `tests/e2e/p2-batch1.mjs`（真 Electron + 真页面）双绿；`p1-smoke` 仍绿 |
 
 **结论**：`<webview>` 宿主下「键盘/文本走 CDP」这条假设不成立，已在 Driver 层改为 Electron 原生 API；CDP 只保留鼠标/滚轮/截图/evaluate/事件流等实测可用的能力。
+
+### 4.11 P2 第二批（标签 / 流 / 下载 / 导航）落地状态
+
+已落地：`tabs` / `tabs-new` / `tabs-switch` / `tabs-close` / `click-switch-tab` / `network-logs` / `expect-response` / `assert-response` / `downloads` / `download-dir` / `go-back` / `go-forward` / `reload`（13 条命令，语义沿用 1.x：0 基索引、切换不重载、有界等待新 tab）。
+
+| 项 | 口径 |
+| --- | --- |
+| 页面载体 | **宿主页 `<webview>`**：宿主渲染进程维护多个 `<webview>`，同一时刻只显示一个（其余 `display:none`，webContents 保留，切回不重载）。主进程经 `webContents.fromId(guestId)` 拿到 guest 做 CDP attach 与原生输入；**不再使用 `WebContentsView`**（它是原生层，永远压在宿主 DOM 之上，会盖住覆盖层/面板） |
+| 标签 IPC | 主进程 → 宿主页：`create` / `activate` / `close`；guest 由主进程 `did-attach-webview` 事件按创建顺序配对，再 `webContents.fromId(guest.id)` 接管（隔离世界下 `getWebContentsId()` 不可靠，不作为真源）。契约在 `electron/shared/ipc.ts`；宿主侧 DOM 逻辑在 `electron/ui/preload-panel.ts`；主进程桥与标签状态在 `electron/driver/tabs.ts` |
+| 层级 | 覆盖层/面板继续是宿主 DOM 兄弟节点，天然位于页面之上；非激活 `<webview>` 只 `display:none`，不需要原生视图栈操作 |
+| 下载 | 仍由 `persist:bt-page` session 的 `will-download` 采集；`will-attach-webview` 强制同一 partition，避免 webview 与下载采集分属两个 session |
+| 流 | console / network 缓冲改为 Ops 侧字节预算（**跨 tab 共享一份总额**）、按 tab 归属、burst/key/none 聚合、出口脱敏；`expect_response` 只记录匹配起点，`assert_response` 优先用自带 pattern、否则复用 `expect_response` 记录的模式（复用的模式只消费一次），两者都没有时明确返回 `matched:false`（`no pattern provided`） |
+| 验证 | `npm run test:ops`（假 Driver，85 用例，含新增 `p2-batch2.test.ts`）与 `tests/e2e/p2-batch2.mjs`（真 Electron + 真页面）双绿；`p1-smoke` / `p2-batch1` 仍绿 |
 
 ## 5. Driver
 
@@ -294,7 +307,7 @@ Driver 是唯一引擎入口，内部同时封装 CDP 与 Electron 原生会话�
 
 | 能力 | 实现口径 |
 | --- | --- |
-| 标签页 | 每标签一个 WebContents；切换不重载；关闭释放页面实例；新窗口请求转新标签并去重 |
+| 标签页 | 每标签一个宿主页 `<webview>`（guest WebContents）；主进程经 `webContents.fromId` 接管；切换只切 `display`、不重载；关闭由宿主页移除元素释放；新窗口请求转新标签并去重 |
 | 鼠标/滚轮 | CDP `Input.dispatchMouseEvent` / `Input.dispatchMouseWheelEvent` |
 | 触摸 | CDP `Emulation.setTouchEmulationEnabled` + `Input.dispatchTouchEvent`；每页一次启用，导航后失效重开 |
 | 键盘/文本 | Electron 原生 `webContents.sendInputEvent` / `webContents.insertText`（`<webview>` 下 CDP `Input.dispatchKeyEvent` / `Input.insertText` 实测不落页面，见 4.10） |
@@ -318,7 +331,7 @@ Driver 是唯一引擎入口，内部同时封装 CDP 与 Electron 原生会话�
 
 | 视图 | 职责 | 交互边界 |
 | --- | --- | --- |
-| 页面 | 渲染目标网页 | 沙箱；`contextIsolation` 开、`nodeIntegration` 关；无注入桥 |
+| 页面 | 宿主页内的 `<webview>` 渲染目标网页 | 沙箱；`contextIsolation` 开、`nodeIntegration` 关；无注入桥；覆盖层/面板是宿主 DOM，位于页面之上 |
 | 覆盖层 | 透明叠加；批注/截图选区；高亮 | 普通模式鼠标穿透，批注模式拦截；只调 `/api/overlay/*` |
 | 面板 | AI 功能区/配置/下载/记录列表 | 只调 `/api/panel/*`；不直接读文件或调 CDP |
 
