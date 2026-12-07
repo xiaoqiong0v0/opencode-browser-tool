@@ -59,6 +59,8 @@ function pageState(): unknown {
 }
 
 // 挂载到 window:Rust eval 调用
+// TODO(P2): 2.0 分层门禁 R8 禁止 __btPage 注入；此文件是显式白名单例外
+// （见 layers.json 的 legacy 条目），P2 重写为零注入 CDP 通道后删除本桥及该例外。
 const api = { query: queryElement, state: pageState, selector: buildSelector };
 (window as unknown as { __btPage: typeof api }).__btPage = api;
 console.log("[page-bridge] ready");

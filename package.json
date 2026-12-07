@@ -7,7 +7,12 @@
     "build": "tsc",
     "dev": "tsc --watch",
     "test": "npm run build && node --test \"tests/unit/*.test.mjs\"",
-    "build:frontend": "cd frontend && npm install && npm run build"
+    "build:frontend": "cd frontend && npm install && npm run build",
+    "build:electron": "node electron/build.mjs",
+    "check:layering": "node scripts/check-layering.mjs",
+    "test:ops": "node scripts/run-ops-tests.mjs",
+    "test:e2e:p1": "node electron/build.mjs && node tests/e2e/p1-smoke.mjs",
+    "typecheck:electron": "tsc -p electron/tsconfig.json --noEmit"
   },
   "keywords": [
     "opencode",
@@ -30,6 +35,8 @@
   },
   "devDependencies": {
     "@types/node": "^26.1.1",
+    "electron": "^45.6.1",
+    "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
   },
   "publishConfig": {

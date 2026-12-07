@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>P1 Fixture Page</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; }
+    #scroll { height: 80px; overflow: auto; border: 1px solid #ccc; margin-top: 12px; }
+    #scroll .spacer { height: 400px; }
+    #hidden { display: none; }
+    #count { font-weight: 700; }
+  </style>
+</head>
+<body>
+  <h1>P1 Fixture</h1>
+  <p id="intro">Smoke fixture for navigate / screenshot / evaluate / click / visible text / console logs.</p>
+  <button id="btn" type="button">Click me</button>
+  <p>clicks: <span id="count">0</span></p>
+  <div id="scroll">
+    <div class="spacer"></div>
+    <div id="deep">deep item</div>
+  </div>
+  <div id="hidden">hidden item</div>
+  <script>
+    document.getElementById("btn").addEventListener("click", () => {
+      const node = document.getElementById("count");
+      node.textContent = String(Number(node.textContent || "0") + 1);
+    });
+    console.log("p1-console-marker");
+    console.info("p1-fixture-loaded");
+  </script>
+</body>
+</html>

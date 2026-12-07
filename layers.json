@@ -1,0 +1,23 @@
+{
+  "layers": {
+    "tool": ["src/**/*.{ts,tsx,js,mjs}"],
+    "transport": ["electron/transport/**/*.{ts,tsx,js,mjs}"],
+    "ops": ["electron/ops/**/*.{ts,tsx,js,mjs}"],
+    "driver": ["electron/driver/**/*.{ts,tsx,js,mjs}"],
+    "ui": ["electron/ui/**/*.{ts,tsx,js,mjs}"],
+    "main": ["electron/main.ts", "electron/main/**/*.{ts,tsx,js,mjs}"],
+    "shared": ["electron/shared/**/*.{ts,tsx,js,mjs}"]
+  },
+  "allowed": {
+    "tool": ["transport", "shared"],
+    "transport": ["ops", "shared"],
+    "ops": ["driver", "shared"],
+    "driver": ["shared"],
+    "ui": ["transport", "shared"],
+    "main": ["transport", "ops", "driver", "ui", "shared"],
+    "shared": []
+  },
+  "legacy": {
+    "frontend/src/page-bridge.ts": "P1 遗留：Tauri 时代 window.__btPage 注入桥（R8 禁止项）；2.0 尚未重写，TODO(P2) 改为零注入的 CDP 通道，重写后删除本例外。"
+  }
+}

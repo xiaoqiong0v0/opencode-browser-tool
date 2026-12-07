@@ -44,8 +44,9 @@
 
 | 交互点 | 共享状态 | 保护手段 | 顺序契约 | 位置 |
 | --- | --- | --- | --- | --- |
-| 主进程 ↔ 视图 IPC（窗口壳） | 主进程 `viewRegistry`（viewId → WebContents/可见性/模式）；渲染进程仅持有本地展示状态 | 全部窗口操作回主进程单事件循环；同一 viewId 的创建/显示/销毁按队列串行；渲染进程不得直接改主进程业务状态 | 创建 → 加载 → 挂 preload → show；hide/destroy 先拒绝该视图在途请求再释放；窗口壳 IPC 只做窗口控制，不承载命令语义 | `electron/main:view-registry` / `electron/ui:preload` |
-| Driver 请求与取消 | 每 target 的 `inFlight: Map<commandId, Pending>`；有状态输入序列队列 | CDP 命令带 id；同一 target 的输入序列 FIFO，读操作可并发；每个请求带超时 + 取消信号；取消后清理按键/鼠标/触摸/拖拽状态 | 请求发出 → 收到结果或超时/取消 → 从 `inFlight` 移除；会话关闭时以 `session_closed` 拒绝全部在途请求；不允许只断 HTTP 连接而留下 CDP 调用 | `electron/driver:command-bus` |
+| 主进程 ↔ 视图 IPC（窗口壳） | 主进程 `viewRegistry`（viewId → WebContents/可见性/模式）；渲染进程仅持有本地展示状态 | 全部窗口操作回主进程单事件循环；同一 viewId 的创建/显示/销毁按队列串行；渲染进程不得直接改主进程业务状态 | 创建 → 加载 → 挂 preload → show；hide/destroy 先拒绝该视图在途请求再释放；窗口壳 IPC 只做窗口控制，不承载命令语义 | `electron/main/ipc.ts:registerWindowIpc` / `electron/ui/preload-panel.ts` |
+| Driver 请求与取消 | 每 target 的 `pending: Map<commandId, Pending>`；有状态输入序列队列 | CDP 命令带 id；同一 target 的输入序列 FIFO，读操作可并发；每个请求带超时 + 取消信号；已取消信号在 `sendCommand` 前直接返回；`detach()` 对未决请求逐个 `reject`（不等超时） | 请求发出 → 收到结果或超时/取消 → 从 `pending` 移除；**Driver 关闭（`detach`/调试器 detach）时以 `CDP detached while waiting for <method>` 拒绝全部在途请求**；不接受「断 HTTP 但留下 CDP 调用」 | `electron/driver/cdp.ts:CommandBus` |
+| HTTP 请求与 console 缓冲 | 单进程 `http.Server` 请求体；Ops 侧 console 条目数组 + `dropped` | Node 单事件循环；请求体读取有 1 MiB 上限；console 订阅在 Driver 事件回调内同步追加，超上限丢最旧 | 鉴权 → body 解析 → 路由 → Ops 执行 → 包络；`/api/close` 先写响应再延迟退出；`clear` 与读取同一数组，无跨线程共享 | `electron/transport/server.ts:startTransport` / `electron/ops/console-logs.ts:createConsoleStore` |
 | 有状态输入（拖拽/触摸/按键） | 当前按下的键、鼠标按钮、触摸点集、活动拖拽会话 | Ops 对同一会话的状态序列串行化；Driver 内 `RunGuard`/`finally` 释放；异常/取消也清理 | press 前不能 move/scroll/release；触摸点集必须以 `up` 收尾；拖拽拦截关闭后才允许下一条输入序列；无跨命令状态 | `electron/ops:input-session` / `electron/driver:input` |
 | 视图 API 请求（面板/覆盖层） | 面板/覆盖层各自的请求 id、令牌缓存、展示状态 | 每个 renderer 单事件循环；请求按 id 递增打标；只采纳最新请求的响应；慢响应直接丢弃 | 面板先显示再请求；覆盖层先命中测试再提交草稿；同一动作的响应不得覆盖更新后的状态；令牌只经 preload 获取并缓存 | `electron/transport:view-api` / `frontend/src` |
 | 会话关闭与回收 | `instances`、`starting`、`closedSids`、在途 Driver 请求、下载历史脏标记 | 关闭状态机；启动链完成后自查 `closedSids` 并自毁；不自动重开；目录操作做 containment | 标记关闭 → 停接新请求 → 取消在途 → flush 下载历史 → 关视图 → 释放 profile → （仅会话删除）删目录；失败重试不阻塞进程退出 | `electron/main:session-lifecycle` / `src/client.ts:closeSession` |
