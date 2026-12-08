@@ -1,0 +1,52 @@
+# 2.0 Electron 分发配置：便携 zip（Windows / Linux x64），不签名、不做安装器、不做自动更新。
+#
+# 打包内容：
+#   - app.asar            electron/dist/**（main/preload/static）+ package.json
+#   - resources/frontend  frontend/dist（构建产物随包，便于校验与后续复用）
+#
+# 注意：根 package.json 的 `main` 是插件入口（dist/index.js），Electron 应用入口靠
+# extraMetadata 覆盖为 electron/dist/main.cjs，不改插件发布元数据。
+
+appId: com.xiaoqiong0v0.opencode-browser-tool
+productName: bt-shell
+copyright: Copyright © 2026 xiaoqiong0v0
+
+asar: true
+# 使用本地已安装的 Electron（避免打包时联网下载）
+electronDist: node_modules/electron/dist
+npmRebuild: false
+buildDependenciesFromSource: false
+
+directories:
+  output: release
+
+files:
+  - electron/dist/**/*
+  - package.json
+  # main/preload 已由 esbuild 全量打包，运行时不需要 node_modules
+  - "!node_modules/**/*"
+
+extraResources:
+  - from: frontend/dist
+    to: frontend/dist
+
+extraMetadata:
+  main: electron/dist/main.cjs
+
+win:
+  target:
+    - target: zip
+      arch:
+        - x64
+  artifactName: ${productName}-${version}-win-x64.${ext}
+  # 便携包：不签名、不改可执行文件元数据（无证书环境也不阻塞）
+  signAndEditExecutable: false
+
+linux:
+  target:
+    - target: zip
+      arch:
+        - x64
+  executableName: bt-shell
+  artifactName: ${productName}-${version}-linux-x64.${ext}
+  category: Utility

@@ -167,6 +167,44 @@ const lifecycle = new Lifecycle({
   },
 });
 
+/**
+ * 打包/asar 自检（`BT_UI_SELFTEST=1`）：在宿主页验证 bt-ui 协议能读到 asar 内的
+ * HTML 与脚本（net.fetch(file://app.asar/...）），以及 preload 桥已注入。
+ */
+async function runUiSelfTest(): Promise<void> {
+  const win = runtime?.win;
+  if (!win || win.isDestroyed()) return;
+  try {
+    const result = await win.webContents.executeJavaScript(
+      `(async () => {
+        const [html, script] = await Promise.all([
+          fetch("bt-ui://app"),
+          fetch("bt-ui://app/panel-ui.js"),
+        ]);
+        const text = await script.text();
+        return {
+          panel: !!document.getElementById("records"),
+          bridge: !!window.bt,
+          htmlStatus: html.status,
+          scriptStatus: script.status,
+          scriptBytes: text.length,
+        };
+      })()`,
+      true,
+    );
+    const payload = typeof result === "object" && result ? result : { value: result };
+    // 落盘同时留痕：Windows GUI 进程的 stdout 未必被父进程管道捕获，E2E 以文件为准。
+    writeFileSync(join(dataDir, "ui-selftest.json"), JSON.stringify(payload, null, 2), "utf8");
+    process.stdout.write(`[ui-selftest] ${JSON.stringify(payload)}\n`);
+  } catch (error) {
+    const payload = { error: String(error) };
+    try {
+      writeFileSync(join(dataDir, "ui-selftest.json"), JSON.stringify(payload, null, 2), "utf8");
+    } catch {}
+    process.stdout.write(`[ui-selftest] ${JSON.stringify(payload)}\n`);
+  }
+}
+
 async function runOverlaySelfTest(): Promise<void> {
   const win = runtime?.win;
   if (!win || win.isDestroyed()) return;
@@ -188,6 +226,11 @@ async function createRuntime(): Promise<WindowRuntime> {
     if (process.env.BT_P1_OVERLAY_SELFTEST === "1") {
       win.webContents.once("did-finish-load", () => {
         setTimeout(() => void runOverlaySelfTest(), 300);
+      });
+    }
+    if (process.env.BT_UI_SELFTEST === "1") {
+      win.webContents.once("did-finish-load", () => {
+        setTimeout(() => void runUiSelfTest(), 300);
       });
     }
     const driver = await createElectronDriver(win, logger, {

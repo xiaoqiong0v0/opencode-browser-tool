@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# electron-builder 产物（zip + win-unpacked，体积数百 MB）
+release/
 .tmp/
 *.log
 .DS_Store

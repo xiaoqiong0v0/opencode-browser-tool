@@ -17,22 +17,36 @@ opencode 插件：Tauri 多 Webview 浏览器外壳 + 零注入视觉元素选�
 
 ## 二进制获取（bt-shell）
 
-插件依赖 Rust 外壳 `bt-shell`。默认在**插件加载时（opencode 启动）就后台自动下载**对应平台的 Release 资产到
-`~/.opencode/plugins-data/opencode-browser-tool/<平台三元组>/bt-shell[.exe]`（Windows 即
-`%USERPROFILE%\.opencode\plugins-data\opencode-browser-tool\<triple>\bt-shell.exe`），并**就地覆盖**同一路径
-（不按插件版本建目录）；同目录另有 `bt-shell.version.json` 记录该可执行文件的来源
-（`tag` / `pluginVersion` / `asset` / `sha256` / `size` / `downloadedAt` / `sourceUrl`，`src/binary.ts:69-79`）。下载用 Release 的 `SHA256SUMS` 做
-sha256 校验（**幂等**：sha 与当前 release 期望值一致即跳过；**原子**替换；跨进程 `.lock`；Linux 下载后 `chmod 755`）。下载在插件初始化时即发起、后台进行、**不阻塞 opencode 启动**（`src/index.ts:859`）；未就绪时工具调用会给出
-明确提示（下载进度 / 失败原因），不会假装成功。
+2.0 的外壳是 Electron 便携包（Windows / Linux x64）。默认在**插件加载时（opencode 启动）就后台自动下载**对应平台的
+Release **zip**（约 150 MiB，解压后约 350 MiB，随 Electron 版本变化），流程是：
+
+1. 下载到 `<triple>/electron.zip.part`，用 Release 的 `SHA256SUMS` 校验（仅首次安装 / 需要重下时拉取）；
+2. 解压到同盘临时目录（按实际写出字节限制单条目 1 GiB / 总量 2 GiB，超出立即中止并删除临时文件），
+   校验可执行文件存在后**原子替换** `<triple>/electron/`（旧目录先改名备份）；
+3. 在运行时目录写 `bt-shell.version.json`（`tag` / `pluginVersion` / `asset` / `sha256` / `size` / `executableSize` / `downloadedAt` / `sourceUrl` / `runtime: "electron"` / `archive`）。
+
+目录：`~/.opencode/plugins-data/opencode-browser-tool/<平台三元组>/electron/bt-shell[.exe]`（Windows 即
+`%USERPROFILE%\.opencode\plugins-data\opencode-browser-tool\<triple>\electron\bt-shell.exe`）。下载在插件初始化时即发起、
+后台进行、**不阻塞 opencode 启动**；未就绪时工具调用会给出明确提示（进度 / 失败原因），不会假装成功。
+
+- **幂等 / 离线可用**：旁文件 `runtime` + `tag` + `sha256` 合法、可执行文件存在且大小与旁文件
+  `executableSize` 一致时直接判就绪，**不拉 `SHA256SUMS`**（网络不可达也能用已安装实例）；`runtime` 不匹配
+  （旧版旁文件）、可执行文件被截断或 `BT_SHELL_VERSION` 指向另一 tag 时才进入校验 / 重下流程。
+- **并发**：同进程共享 Promise，跨进程用 `<triple>/electron.lock`（持锁期间每 60 秒刷新 mtime 心跳；
+  超过 10 分钟无心跳才视为陈旧锁可接管，慢网长下载不会被误接管）。
+- **回退**：旧 Tauri 外壳的可执行文件不会被删除；需要时用 `BT_SHELL_PATH` 指回去（协议兼容，UI 形态不同）。
+- **镜像 / 代理**：`BT_SHELL_DOWNLOAD_BASE` 覆盖下载根；下载优先用系统 `curl`（自动遵循
+  `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`），直连失败时回退 Node `fetch`。
+- **完整性 ≠ 来源认证**：`SHA256SUMS` 只保证 zip 与清单一致（防传输损坏 / 半截文件），**不是签名**、不证明
+  发布者身份。当 `BT_SHELL_DOWNLOAD_BASE` 指向 **http 镜像**或可被中间人替换的地址时，zip 与 `SHA256SUMS`
+  可被**同时替换**，无法据此发现篡改（已知取舍；需要可信来源请用官方 HTTPS Release 或自行校验签名）。
 
 平台支持与系统依赖：
 
-- Windows x64 → `x86_64-pc-windows-msvc`（WebView2，系统自带）
-- Linux x64 → `x86_64-unknown-linux-gnu`，需系统库 `libwebkit2gtk-4.1` / `libgtk-3`（及 appindicator / rsvg 等，见 [docs/linux-support.md](./docs/linux-support.md) §5）
-- 其它平台：暂不提供预编译，请用 `BT_SHELL_PATH` 指定自行构建的二进制
+- Windows x64 → `x86_64-pc-windows-msvc`（Electron 自带 Chromium，无需 WebView2）
+- Linux x64 → `x86_64-unknown-linux-gnu`（zip 解压即用，不依赖 WebKitGTK / GTK 系统库；WSLg 需可用的图形栈）
+- 其它平台：暂不提供预编译，请用 `BT_SHELL_PATH` 指定自行构建的可执行文件
 
-> 代理：下载优先调用系统 `curl`（自动遵循 `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`）；无 curl 时回退 Node `fetch`。
->
 > **本地开发/调试**：插件优先使用本地 Rust 构建（按 opencode 传入的目录定位 `rust/target/release`，也支持 `CARGO_TARGET_DIR`、源码树的 `<install>/../rust/...` 与 `BT_SHELL_PATH`）；选中的路径与来源会写进日志 `Shell binary: <path> (source=local-dev|env|cargo-target-dir|download-cache)`；找不到时自动回落下载缓存（普通用户不受影响）。
 
 ## 版本与产物策略
@@ -486,7 +500,8 @@ gh release upload v<x.y.z> <各平台二进制> SHA256SUMS --clobber
 npm publish
 ```
 
-- `SHA256SUMS` 每行 `<sha256>  <文件名>`（两空格），文件名不带路径。
+- `SHA256SUMS` 每行 `<sha256>  <文件名>`（两空格），文件名不带路径。它**只保证完整性、不是签名**（不证明发布者身份；
+  镜像/http 下载时清单与 zip 可被同时替换）。
 - npm 包只带 `dist/`（`files: ["dist"]`）；原生二进制由运行时从 Release 下载（见「二进制获取」）。
 - **先本地自测**：需覆盖安装到 opencode 插件缓存后重启验证；**本地覆盖安装的脚本需自备**（`.tmp/` 被 gitignore、仓库不含该文件），做法与脚本模板见技能 `xqv-plugin-release`。
 - **部署顺序（exe 文件锁）**：若已有 opencode 实例在跑，`cargo build --release` 会在最后一步报 `failed to remove file ... (os error 5)`（产物不可信）→ 先**退出 opencode**（确认 shell 也退出）→ 构建 → 重新启动。TS 改动需 `npm run build` 重建 `dist/`。

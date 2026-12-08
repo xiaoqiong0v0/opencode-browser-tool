@@ -388,15 +388,49 @@ Driver 是唯一引擎入口，内部同时封装 CDP 与 Electron 原生会话�
 | --- | --- |
 | 产物 | Windows / Linux 便携 zip；解压即用；不含系统 WebView 依赖 |
 | 下载 | 插件启动后台下载；系统 `curl` 优先，回退 Node fetch；遵循代理环境变量 |
-| 校验 | 拉 `SHA256SUMS`，校验通过才替换；取不到校验和即失败 |
+| 校验 | 已安装（旁文件 + exe 大小匹配）直接就绪、不联网；需要下载时才拉 `SHA256SUMS`，校验通过才替换；取不到校验和即失败 |
 | 原子 | 下载到 `.part`；解压到临时目录；校验后 rename 替换 |
-| 并发 | 同进程共享 Promise；跨进程锁；陈旧锁可接管；抢不到则有界等待复用 |
-| 旁文件 | 与可执行文件同目录；固定路径就地覆盖，不按插件版本建目录；记录 tag/asset/sha256/size/downloadedAt/sourceUrl/runtime |
+| 并发 | 同进程共享 Promise；跨进程锁（持锁每 60s 心跳续期）；10 分钟无心跳的陈旧锁可接管；抢不到则有界等待复用 |
+| 旁文件 | 与可执行文件同目录；固定路径就地覆盖，不按插件版本建目录；记录 tag/asset/sha256/size/executableSize/downloadedAt/sourceUrl/runtime |
 | 版本 | 产物只挂在对应发布 tag；插件版本到二进制 tag 的推导以发布流程为准；文档不写死 |
 | 本地开发 | `BT_SHELL_PATH` 优先；其次本地构建目录；最后下载缓存；选中的路径与来源写日志 |
 | 回退 | `BT_SHELL_PATH` 指向最后一版 Tauri 外壳；协议兼容，UI 形态不同 |
 
 **Windows 文件锁**：插件持有外壳可执行文件期间不能替换二进制；部署新版本必须先退出 opencode，确认子进程退出后再替换。构建失败不要依赖旧产物。
+
+### 7.1 P3 落地：打包结构与插件侧下载解压
+
+**打包（`electron-builder.yml` + `scripts/package.mjs`）**
+
+- 目标：`zip`，Windows `win-x64` / Linux `linux-x64`；不签名、不做安装器、不做自动更新。
+- 应用入口：根 `package.json` 的 `main` 仍是插件入口；Electron 入口通过 `extraMetadata.main` 指向
+  `electron/dist/main.cjs`，不改插件发布元数据。
+- 包内结构：`app.asar`（`electron/dist/**` + `package.json`）、`resources/frontend/dist/**`（`extraResources`）、
+  应用根的可执行文件（Windows `bt-shell.exe` / Linux `bt-shell`）。`node_modules` 不打入（main/preload 已由 esbuild 全量打包）。
+- 本地 Electron 走 `electronDist: node_modules/electron/dist`，打包不联网下载 Electron。
+- 一键：`npm run package`（electron build → frontend build → electron-builder）；校验：`npm run verify:package`
+  （解压 → 可执行文件 / `resources/app.asar` / `resources/frontend/dist` / 体积 / sha256）；实跑：`npm run test:e2e:p3`
+  （解压产物起实例，跑 status/evaluate/navigate/screenshot，并用 `BT_UI_SELFTEST=1` 验证 `bt-ui://` 静态资源与 preload 从 asar 加载）。
+
+**插件侧（`src/binary.ts` + `src/util/unzip.ts`）**
+
+| 步骤 | 落点 / 行为 |
+| --- | --- |
+| 校验源 | 需要下载/校验时才拉 `<base>/v<tag>/SHA256SUMS`；`sha256` 与 `size` 都指**压缩包**，不是解压后的 exe；清单只保证完整性、不是签名 |
+| 幂等 / 离线 | 旁文件 `runtime === "electron"`、`tag`/`sha256` 合法、可执行文件大小 = `executableSize` → 直接 ready（不拉 SUMS）；不匹配才进入下载 |
+| 下载 | `<pluginDataDir>/<triple>/electron.zip.part`；fetch 优先，失败回退系统 curl（代理环境） |
+| 锁 | `<pluginDataDir>/<triple>/electron.lock`；`wx` 原子创建，持锁每 60s touch 心跳，10 分钟无心跳可接管，抢不到则有界等待（60s） |
+| 解压 | 纯 Node（`zlib` 流式 inflate；中央目录取大小/偏移）；支持 stored/deflate；拒绝绝对路径与 `..`；单条目/总量上限按**实际写出字节**计数（超限即中止并删半截文件），并校验实际字节数 = 声明值 |
+| 替换 | 解压到同盘 `<triple>/.extract-<pid>-<ts>` → 找可执行文件所在根 → 旧运行时改名为备份 → `rename` 新目录 → 删备份（失败回滚；删不掉只记日志，启动时清理遗留 `.old-*`） |
+| 旁文件 | `<triple>/electron/bt-shell.version.json`；保留旧旁文件未知字段，`runtime`/`archive`/`executable`/`executableSize` 为 2.0 新增 |
+| 回退 | 旧 Tauri 可执行文件与旧旁文件不删除；`BT_SHELL_PATH` 最高优先；`BT_SHELL_VERSION` 可指定旧 tag（tag 变化触发重下） |
+
+**asar 加载**：`bt-ui://` 协议仍用 `net.fetch(file://<staticDir>)`；`staticDir` 位于 `app.asar` 内。打包后由
+`BT_UI_SELFTEST=1` 在宿主页 `fetch("bt-ui://app")` / `fetch("bt-ui://app/panel-ui.js")` 并检查 `window.bt`，
+结果写入 `<user-data-dir>/ui-selftest.json`（Windows GUI 进程 stdout 可能不被父进程捕获）。
+
+**已知边界**：Windows 上运行时目录内的 exe 被正在运行的实例占用时，目录 rename 会失败；代码明确报错
+「请先关闭 bt-shell」，不做半吊子覆盖。
 
 ## 8. 验证
 
