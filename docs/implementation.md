@@ -191,10 +191,10 @@ task 子代理也是会话。直接用子会话 id 作路由键会多开窗口�
 ### 4.3 动作批次与拖拽
 
 - 批次动作：`press` / `move` / `scroll` / `wait` / `release`；单次调用内顺序执行，**无跨命令状态**。
-- 解析阶段拒绝 `click` / `type` 等未知动作，并做状态机校验：press 前不能 move/scroll/release；release 后不能继续动作。
-- 执行器 `try/finally` 自动释放按键；异常/取消也清理。
+- 解析阶段拒绝 `click` / `type` 等未知动作，并做状态机校验：press 前不能 move/scroll/release；release 后不能继续动作；批次必须以 `release` 收尾。
+- 执行器 `try/finally` 释放按键/触摸并关闭拦截；异常/取消也清理（错误路径不产生错位 `drop`）。
 - `press`/`sourcePoint` 必须落在视口内；`move`/`release` 允许越界。
-- 拦截式拖拽：Driver 开启 CDP 拖拽拦截，等真实 `dragIntercepted` 后再派发 `dragEnter`/`dragOver`/`drop`；超时明确报「未开始拖拽」。
+- 拦截式拖拽：Driver 先订阅 `Input.dragIntercepted` 再开启 `Input.setInterceptDrags`，等真实拦截数据后派发 `dragEnter`/`dragOver`/`drop`；超时明确报「未开始拖拽」。`Input.setInterceptDrags` 在 Electron 45 + `<webview>` guest 实测可用（`tests/e2e/p2-batch4.mjs` 断言页面收到 `dragstart`/`drop`）。
 - 鼠标与触摸共用坐标/批次语义；触摸点集以 `up` 收尾，点 id 跨步骤保持；导航后触摸仿真缓存失效，下次触摸重新启用。
 
 ### 4.4 输入与 `type`
@@ -358,7 +358,7 @@ Driver 是唯一引擎入口，内部同时封装 CDP 与 Electron 原生会话�
 | 下载 | Electron 下载事件 / `DownloadItem`；进度、取消、保存路径、终态 |
 | 文件上传 | CDP `DOM.setFileInputFiles` |
 | 可访问性树 | CDP `Accessibility.getFullAXTree`；过滤无名容器但透传子树 |
-| 拖拽 | CDP `Input.setInterceptDrags` + `Input.dispatchDragEvent`；跨平台同一路径 |
+| 拖拽 | CDP `Input.setInterceptDrags` + `Input.dragIntercepted` + `Input.dispatchDragEvent`；**Electron 45 + `<webview>` guest 实测整条拦截链路可用**（E2E `p2-batch4` 断言 `dragstart`/`drop`，无需替代投递方案） |
 | DevTools | Electron 原生打开/关闭；状态如实返回，不谎报 |
 
 **硬规则**：
@@ -455,3 +455,79 @@ Driver 是唯一引擎入口，内部同时封装 CDP 与 Electron 原生会话�
 - 附着模式不提供会话隔离；所有 sid 共用外部实例与令牌，队列全局共享。
 - 旧配置文件里的废弃参数（如按浏览器类型/会话隔离开关）自然忽略，不报错、不生效。
 - 下载历史、注入规则、日志缓冲的上限与预算以常量为准；调整时同步 ASYNC 与测试。
+
+## 10. P4 验收（2.0 收口）
+
+> 本节记录 2026-12-08 的 P4 全量复跑结果。数字由实际命令产出；E2E 均为独立端口 + 独立 `--user-data-dir`，结束按 PID（`taskkill /T`）回收。版本号未改动、未提交。
+
+### 10.1 全量门禁
+
+| 门禁 | 命令 | 结果 |
+| --- | --- | --- |
+| 分层 | `node scripts/check-layering.mjs` | 0 violation，98 个文件 |
+| Ops 单测 | `npm run test:ops` | 122 passed / 0 failed（≈2.63s） |
+| 插件单测 | `npm test` | 156 passed / 0 failed（≈1.60s） |
+| 类型（根） | `npx tsc --noEmit` | exit 0 |
+| 类型（Electron） | `npx tsc -p electron/tsconfig.json --noEmit` | exit 0 |
+| 前端构建 | `frontend: npm run build` | exit 0 |
+
+### 10.2 E2E 断言数与耗时
+
+| 用例 | 断言数 | 耗时 |
+| --- | --- | --- |
+| `p1-smoke` | 37 | 2.39s |
+| `p2-batch1` | 90 | 3.97s |
+| `p2-batch2` | 85 | 3.82s |
+| `p2-batch3a` | 56 | 2.73s |
+| `p2-batch3b` | 52 | 5.89s |
+| `p2-batch4`（拖拽/触摸） | 27 | ~4s |
+| `p3-package`（`--rebuild`） | 16 | 62.95s |
+| `p4-rollback`（1.16.0 旧外壳） | 9 | 3.66s |
+
+- `p3-package` 产物：`release/bt-shell-1.16.0-win-x64.zip`，146.63 MiB，sha256 `7c740f5e…add0e`。
+- `p2-batch3b` 的「面板缩略图刷新」断言存在竞态：首轮在 `shot-save` 后只等元素出现、未等 `src` 更新，偶发 1 次失败；随后两轮均 52 断言全过。属测试时序鲁棒性问题（不是产品逻辑回归），已记入 10.5。
+
+### 10.3 回退演练（E2E-P4-R1..R4）
+
+脚本：`tests/e2e/p4-rollback.mjs`。用 1.16.0 的旧 Tauri 外壳跑四条基础命令，全部通过：
+
+| 步骤 | 断言 |
+| --- | --- |
+| R1 | `/api/status` HTTP 200 且 `open=true` |
+| R2 | `evaluate` 返回 3；`typeof window === "object"` |
+| R3 | `screenshot` 返回 `mime=image/png`、base64 以 `iVBORw0K` 开头 |
+| R4 | `close` 返回 `closed=true`，且旧外壳进程退出（1.16.0 的 `/api/close` 语义） |
+
+**本机取证**：`~/.opencode/plugins-data/opencode-browser-tool/x86_64-pc-windows-msvc/bt-shell.exe` 实际是 **1.14.0**（ProductVersion 0.14.0），不是 1.16.0；1.16.0 用 `rust/target-v112/release/bt-shell.exe`（ProductVersion 0.16.0，sha256 与 v1.16.0 发布资产 `9f99d43b…` 一致）。脚本按 ProductVersion 自动挑选 1.16.0 候选。
+
+**回退步骤（两种方式）**
+
+1. **`BT_SHELL_PATH`（最高优先，推荐）**：设为旧 exe 的绝对路径。插件直接 spawn 该文件，不下载、不替换；旧 Tauri 可执行文件与旧旁文件都不删除。
+   ```powershell
+   $env:BT_SHELL_PATH = "<旧 exe 绝对路径>"
+   ```
+   验证：`node tests/e2e/p4-rollback.mjs`（会读取 `BT_SHELL_PATH`）。
+2. **`BT_SHELL_VERSION`（走下载/替换）**：设为旧 tag（形如 `1.16.0`，不带 `v`）。插件按 `bt-shell-<triple>.zip` 拉取该 tag 的资产，解压到 `<pluginDataDir>/<triple>/electron/` 后 spawn；`BT_SHELL_DOWNLOAD_BASE` 可指向镜像，`BT_SHELL_NO_DOWNLOAD=1` 可禁网。
+   ```powershell
+   $env:BT_SHELL_VERSION = "1.16.0"
+   ```
+   **注意**：Windows 上运行中的 exe 被实例占用时目录 rename 会失败，部署/回退前先退出 opencode 并确认子进程已退出；不要依赖旧产物。
+
+### 10.4 命令覆盖（55 条）
+
+脚本：`scripts/check-command-coverage.mjs`（真源：`src/index.ts` 的 `COMMANDS` 与 `electron/shared/types.ts` 的 `OPS_COMMANDS`）。
+
+- Tool 命令：**55**；Ops 已实现：**47**；映射到 Ops：**47**；非 Ops（router/视图/插件本地）：**8**；不支持白名单：**0**。
+- 差集（未实现 / 多余）：**空**。退出码 0。
+
+### 10.5 已知差异
+
+| 项 | 2.0 | 1.16.0（回退态） |
+| --- | --- | --- |
+| `close` | 只关窗、进程保留，需 `open_window` 重开 | `/api/close` 退出进程 |
+| `evaluate` | 支持 `await Promise` | 不保证等待 Promise |
+| 分发体积 | zip 146.63 MiB（Electron 运行时） | 单 exe ≈19 MB（依赖系统 WebView2） |
+| 假媒体设备 | 仅启动开关生效，运行期返回 `requiresRestart` | 同左 |
+| macOS | 不支持 | 不支持 |
+
+- `p2-batch3b` 的缩略图刷新断言为已知时序脆弱点（见 10.2），建议后续改为等待 `src` 变化而不是只等元素出现。

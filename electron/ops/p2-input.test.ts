@@ -740,5 +740,8 @@ test("isOpsCommand accepts the P2 batch and still rejects unknown names", () => 
   ]) {
     assert.equal(isOpsCommand(name), true, `${name} must be registered`);
   }
-  assert.equal(isOpsCommand("drag"), false);
+  for (const name of ["drag", "touch", "tap", "swipe"]) {
+    assert.equal(isOpsCommand(name), true, `${name} must be registered`);
+  }
+  assert.equal(isOpsCommand("unknown-command"), false);
 });

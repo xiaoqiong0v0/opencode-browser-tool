@@ -16,10 +16,12 @@ import type {
 import { ElectronAccessibility } from "./accessibility.js";
 import type { CommandBus, CommandOptions } from "./cdp.js";
 import { ElectronDom } from "./dom.js";
+import { ElectronDrag } from "./drag.js";
 import { ElectronFrames } from "./frame.js";
 import { ElectronInput } from "./input.js";
 import { evaluateScript } from "./runtime.js";
 import { capture, captureNative } from "./screenshot.js";
+import { ElectronTouch } from "./touch.js";
 import { ElectronViewport } from "./viewport.js";
 
 interface NavigateResponse {
@@ -34,6 +36,8 @@ export class ElectronTarget implements TargetDriver {
   readonly viewport: ViewportDriver;
   readonly frames: ElectronFrames;
   readonly files: ElectronFiles;
+  readonly drag: ElectronDrag;
+  readonly touch: ElectronTouch;
   readonly history: HistoryDriver;
   private readonly dom: ElectronDom;
   private readonly ax: ElectronAccessibility;
@@ -48,6 +52,8 @@ export class ElectronTarget implements TargetDriver {
     this.frames = new ElectronFrames(bus);
     this.ax = new ElectronAccessibility(bus);
     this.files = new ElectronFiles(this.dom);
+    this.drag = new ElectronDrag(bus);
+    this.touch = new ElectronTouch(bus);
     this.history = new ElectronHistory(contents);
   }
 

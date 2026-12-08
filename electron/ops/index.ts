@@ -10,6 +10,7 @@ import {
 import { createAnnotateStore, type AnnotateStore } from "./annotate.js";
 import { click } from "./click.js";
 import { createDownloadStore, type DownloadStore } from "./downloads.js";
+import { drag } from "./drag.js";
 import { createAnnotationRecordStore, type AnnotationRecordStore } from "./records.js";
 import { customUserAgent, setDevice } from "./device.js";
 import {
@@ -29,6 +30,7 @@ import { fakeAudio, fakeVideo, type MediaStartup } from "./media.js";
 import { goBack, goForward, navigate, reload } from "./navigate.js";
 import { screenshot } from "./screenshot.js";
 import { clickAndSwitchTab, closeTab, listTabs, newTab, switchTab } from "./tabs.js";
+import { swipe, tap, touch } from "./touch.js";
 import { uploadFile, type UploadRoots } from "./upload.js";
 import { visibleText } from "./visible-text.js";
 import { devtools, resize, showNotification } from "./window.js";
@@ -67,6 +69,10 @@ const ACTION_COMMANDS: ReadonlySet<OpsCommand> = new Set([
   "clear",
   "select",
   "hover",
+  "drag",
+  "touch",
+  "tap",
+  "swipe",
   "press-key",
   "type",
   "upload-file",
@@ -126,6 +132,10 @@ export function createOps(context: OpsContext, options: OpsOptions = {}): OpsRun
     clear: (args, timeoutMs, signal) => clear(driver, args, timeoutMs, signal),
     select: (args, timeoutMs, signal) => select(driver, args, timeoutMs, signal),
     hover: (args, timeoutMs, signal) => hover(driver, args, timeoutMs, signal),
+    drag: (args, timeoutMs, signal) => drag(driver, args, timeoutMs, signal),
+    touch: (args, timeoutMs, signal) => touch(driver, args, timeoutMs, signal),
+    tap: (args, timeoutMs, signal) => tap(driver, args, timeoutMs, signal),
+    swipe: (args, timeoutMs, signal) => swipe(driver, args, timeoutMs, signal),
     "press-key": (args, timeoutMs, signal) => pressKey(driver, args, timeoutMs, signal),
     type: (args, timeoutMs, signal) => typeText(driver, args, timeoutMs, signal),
     scroll: (args, timeoutMs, signal) => scroll(driver, args, timeoutMs, signal),

@@ -123,7 +123,7 @@ test("isOpsCommand accepts P1 commands and rejects unknown names", () => {
   assert.equal(isOpsCommand("navigate"), true);
   assert.equal(isOpsCommand("console-logs"), true);
   assert.equal(isOpsCommand("fill"), true);
-  assert.equal(isOpsCommand("drag"), false);
+  assert.equal(isOpsCommand("drag"), true);
 });
 
 test("ops clamps the per-command timeout before calling the driver", async () => {

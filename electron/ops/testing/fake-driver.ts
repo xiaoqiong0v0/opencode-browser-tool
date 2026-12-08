@@ -6,6 +6,8 @@ import type {
   DeviceApplyResult,
   DevicePreset,
   DevtoolsResult,
+  DragDriver,
+  DragOptions,
   DownloadDriver,
   DownloadEvent,
   DownloadState,
@@ -32,6 +34,9 @@ import type {
   TabInfo,
   TabResult,
   TargetDriver,
+  TouchDriver,
+  TouchEventType,
+  TouchPointInput,
   ViewportDriver,
   ViewportInfo,
   WheelEventInput,
@@ -77,6 +82,8 @@ export class FakeDriver implements Driver {
   readonly window: FakeWindow;
   readonly media: FakeMedia;
   readonly pages: FakeInject;
+  readonly drag: FakeDrag;
+  readonly touch: FakeTouch;
   private readonly targetDriver: TargetDriver;
   private closed = false;
   private evaluateImpl: (script: string, opts?: EvalOptions) => Json | Promise<Json>;
@@ -102,6 +109,8 @@ export class FakeDriver implements Driver {
     this.window = new FakeWindow(record, options);
     this.media = new FakeMedia(record, options);
     this.pages = new FakeInject(record, options);
+    this.drag = new FakeDrag(record);
+    this.touch = new FakeTouch(record);
     const input: InputDriver = {
       mouse: async (event: MouseEventInput) => {
         this.record("input.mouse", event);
@@ -149,6 +158,8 @@ export class FakeDriver implements Driver {
       viewport,
       frames,
       files,
+      drag: this.drag,
+      touch: this.touch,
       evaluate: async (script: string, opts?: EvalOptions): Promise<Json> => {
         this.record("evaluate", { script, opts });
         return this.evaluateImpl(script, opts);
@@ -238,6 +249,64 @@ class FakeEventSource implements DriverEventSource {
 
   emit(event: DriverEvent): void {
     for (const handler of this.handlers) handler(event);
+  }
+}
+
+/** 假拖拽原语：可编排拦截数据与等待失败。 */
+export class FakeDrag implements DragDriver {
+  /** `waitForIntercepted` 返回的 dragData；null 表示未收到拦截事件。 */
+  data: Json | null = { items: [] };
+  /** 为 true 时 `waitForIntercepted` 抛「未开始拖拽」。 */
+  failWait = false;
+  /** 当前拦截开关状态（测试断言用）。 */
+  interceptEnabled = false;
+
+  constructor(private readonly record: (method: string, args: unknown) => void) {}
+
+  async setIntercept(enabled: boolean, opts?: DragOptions): Promise<void> {
+    this.interceptEnabled = enabled;
+    this.record("drag.setIntercept", { enabled, opts });
+  }
+
+  async waitForIntercepted(timeoutMs: number, signal?: AbortSignal): Promise<Json> {
+    this.record("drag.waitForIntercepted", { timeoutMs, aborted: signal?.aborted ?? false });
+    if (this.failWait) throw new Error("drag: not started (no dragIntercepted event)");
+    if (this.data === null) throw new Error("drag: not started (dragIntercepted missing data)");
+    return this.data;
+  }
+
+  async dispatch(
+    type: "dragEnter" | "dragOver" | "drop",
+    x: number,
+    y: number,
+    data: Json,
+    opts?: DragOptions,
+  ): Promise<void> {
+    this.record("drag.dispatch", { type, x, y, data, opts });
+  }
+}
+
+/** 假触摸原语：记录派发的点集，可指定某类事件失败。 */
+export class FakeTouch implements TouchDriver {
+  /** 指定类型的事件抛错（模拟 CDP 失败）。 */
+  failType: TouchEventType | null = null;
+  /** 是否被要求失效（导航/关页）。 */
+  invalidated = false;
+
+  constructor(private readonly record: (method: string, args: unknown) => void) {}
+
+  async dispatch(
+    type: TouchEventType,
+    points: TouchPointInput[],
+    opts?: DragOptions,
+  ): Promise<void> {
+    this.record("touch.dispatch", { type, points, opts });
+    if (this.failType === type) throw new Error(`synthetic ${type} failure`);
+  }
+
+  invalidate(): void {
+    this.invalidated = true;
+    this.record("touch.invalidate", undefined);
   }
 }
 

@@ -304,12 +304,58 @@ export interface FileDriver {
   setInputFiles(opts: FileInputOptions): Promise<void>;
 }
 
+/** 拖拽原语选项（超时/取消与其它 Driver 命令同口径）。 */
+export interface DragOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+/** 拖拽原语：拦截式 HTML5 DnD（CDP `Input.setInterceptDrags` / `Input.dispatchDragEvent`）。 */
+export interface DragDriver {
+  /** 开关拦截式拖拽；关闭幂等，并清空未消费的拦截数据。 */
+  setIntercept(enabled: boolean, opts?: DragOptions): Promise<void>;
+  /**
+   * 等待下一次 `Input.dragIntercepted` 的原样 `data`。
+   * 订阅在 `setIntercept(true)` 时建立，事件可早于本方法到达；超时/取消抛错。
+   */
+  waitForIntercepted(timeoutMs: number, signal?: AbortSignal): Promise<Json>;
+  /** 派发 `dragEnter` / `dragOver` / `drop`（协议里没有 `dragDrop`）。 */
+  dispatch(
+    type: "dragEnter" | "dragOver" | "drop",
+    x: number,
+    y: number,
+    data: Json,
+    opts?: DragOptions,
+  ): Promise<void>;
+}
+
+/** 触摸事件类型（CDP `Input.dispatchTouchEvent` 口径）。 */
+export type TouchEventType = "touchStart" | "touchMove" | "touchEnd" | "touchCancel";
+
+/** 触摸点（radius/force 缺省由 Ops 补齐）。 */
+export interface TouchPointInput {
+  id: number;
+  x: number;
+  y: number;
+  radius?: number;
+  force?: number;
+}
+
+/** 触摸原语：CDP 触摸仿真 + dispatchTouchEvent；导航后仿真缓存自动失效。 */
+export interface TouchDriver {
+  dispatch(type: TouchEventType, points: TouchPointInput[], opts?: DragOptions): Promise<void>;
+  /** 让仿真缓存失效（导航/关页）；下次 dispatch 重新启用。 */
+  invalidate(): void;
+}
+
 /** 目标（页面本身 + 子 frame）。 */
 export interface TargetDriver {
   input: InputDriver;
   viewport: ViewportDriver;
   frames: FrameDriver;
   files: FileDriver;
+  drag: DragDriver;
+  touch: TouchDriver;
   evaluate(script: string, opts?: EvalOptions): Promise<Json>;
   screenshot(opts?: ScreenshotOptions): Promise<Uint8Array>;
   navigate(url: string, opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<NavigateResult>;
@@ -462,6 +508,10 @@ export const OPS_COMMANDS = [
   "clear",
   "select",
   "hover",
+  "drag",
+  "touch",
+  "tap",
+  "swipe",
   "press-key",
   "type",
   "scroll",

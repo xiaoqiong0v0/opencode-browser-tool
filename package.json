@@ -15,6 +15,7 @@
     "test:e2e:p2": "node tests/e2e/p2-batch1.mjs",
     "test:e2e:p2b2": "node tests/e2e/p2-batch2.mjs",
     "test:e2e:p2b3b": "node tests/e2e/p2-batch3b.mjs",
+    "test:e2e:p2b4": "node tests/e2e/p2-batch4.mjs",
     "test:e2e:p3": "node tests/e2e/p3-package.mjs",
     "package": "node scripts/package.mjs",
     "verify:package": "node scripts/verify-package.mjs",

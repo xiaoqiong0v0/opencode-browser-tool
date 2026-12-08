@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>P2 Touch Fixture</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; }
+    #tap-zone {
+      width: 220px; height: 70px; background: #e3f2fd; border: 1px solid #64b5f6;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #touch-list {
+      width: 260px; margin-top: 16px; border: 1px solid #999;
+      touch-action: none; user-select: none;
+    }
+    #touch-list .touch-item {
+      height: 44px; line-height: 44px; padding-left: 12px;
+      background: #fff; border-bottom: 1px solid #ddd;
+    }
+    #touch-list .touch-item.dragging { background: #fff8e1; pointer-events: none; }
+    #swipe-container {
+      width: 260px; height: 150px; margin-top: 16px; overflow: auto;
+      border: 1px solid #999; touch-action: pan-y;
+    }
+    #swipe-container .swipe-spacer { height: 1200px; background: linear-gradient(#fff, #eee); }
+    #hidden-touch { display: none; }
+    p { margin: 6px 0; }
+  </style>
+</head>
+<body>
+  <h1>P2 Touch Fixture</h1>
+
+  <div id="tap-zone">tap here</div>
+  <p>touch starts: <span id="touch-starts">0</span> | touch ends: <span id="touch-ends">0</span> | clicks: <span id="clicks">0</span></p>
+
+  <div id="touch-list">
+    <div class="touch-item" id="touch-item-a" data-id="a">Touch A</div>
+    <div class="touch-item" id="touch-item-b" data-id="b">Touch B</div>
+    <div class="touch-item" id="touch-item-c" data-id="c">Touch C</div>
+  </div>
+  <p>order: <span id="order">a,b,c</span></p>
+
+  <div id="swipe-container">
+    <div class="swipe-spacer"></div>
+  </div>
+  <p>swipe scrollTop: <span id="swipe-top">0</span></p>
+  <div id="hidden-touch">hidden</div>
+
+  <script>
+    const tapZone = document.getElementById("tap-zone");
+    const starts = document.getElementById("touch-starts");
+    const ends = document.getElementById("touch-ends");
+    const clicks = document.getElementById("clicks");
+    let startCount = 0;
+    let endCount = 0;
+    let clickCount = 0;
+    tapZone.addEventListener("touchstart", (event) => {
+      event.preventDefault();
+      startCount += 1;
+      starts.textContent = String(startCount);
+    });
+    tapZone.addEventListener("touchend", (event) => {
+      event.preventDefault();
+      endCount += 1;
+      ends.textContent = String(endCount);
+    });
+    tapZone.addEventListener("click", () => {
+      clickCount += 1;
+      clicks.textContent = String(clickCount);
+    });
+
+    const list = document.getElementById("touch-list");
+    const order = document.getElementById("order");
+    let dragging = null;
+    function refreshOrder() {
+      const ids = [...list.querySelectorAll(".touch-item")].map((item) => item.dataset.id);
+      order.textContent = ids.join(",");
+      window.__order = ids;
+    }
+    list.addEventListener("touchstart", (event) => {
+      const item = event.target.closest(".touch-item");
+      if (!item) return;
+      event.preventDefault();
+      dragging = item;
+      item.classList.add("dragging");
+    }, { passive: false });
+    list.addEventListener("touchmove", (event) => {
+      if (!dragging) return;
+      event.preventDefault();
+      const touch = event.touches[0];
+      const under = document.elementFromPoint(touch.clientX, touch.clientY);
+      const target = under && under.closest(".touch-item");
+      if (!target || target === dragging) return;
+      const rect = target.getBoundingClientRect();
+      const after = touch.clientY > rect.top + rect.height / 2;
+      list.insertBefore(dragging, after ? target.nextSibling : target);
+    }, { passive: false });
+    list.addEventListener("touchend", (event) => {
+      if (!dragging) return;
+      event.preventDefault();
+      dragging.classList.remove("dragging");
+      dragging = null;
+      refreshOrder();
+    }, { passive: false });
+
+    const swipe = document.getElementById("swipe-container");
+    const swipeTop = document.getElementById("swipe-top");
+    swipe.addEventListener("scroll", () => {
+      swipeTop.textContent = String(Math.round(swipe.scrollTop));
+    });
+    refreshOrder();
+  </script>
+</body>
+</html>

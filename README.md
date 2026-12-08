@@ -1,10 +1,10 @@
 # opencode-browser-tool
 
-opencode 插件：Tauri 多 Webview 浏览器外壳 + 零注入视觉元素选取面板。对外只注册 **2 个工具**：`bt_cli`（命令行式分发器，内含 **52 条**浏览器自动化命令）与 `bt_set_media_mode`（摄像头/麦克风真伪切换），见下文「工具」。
+opencode 插件：**2.0 单引擎 Electron / Chromium** 浏览器外壳 + 零注入视觉元素选取面板。对外只注册 **2 个工具**：`bt_cli`（命令行式分发器，内含 **55 条**浏览器自动化命令）与 `bt_set_media_mode`（摄像头/麦克风真伪切换），见下文「工具」。
 
-> 架构演进：V1-V3 使用 Playwright 注入式面板（存在弹框类元素无法批注的问题）；V4 改为 Rust Shell + 原始调试协议；V5 迁移到 Tauri 2 多 Webview（跨平台）。
+> 架构演进：V1-V3 使用 Playwright 注入式面板（存在弹框类元素无法批注的问题）；V4 改为 Rust Shell + 原始调试协议；V5 迁移到 Tauri 2 多 Webview；**2.0 改为 Electron / Chromium 单引擎**（`<webview>` 宿主 + CDP/原生输入，见 [docs/architecture.md](./docs/architecture.md)、[ADR-0001](./docs/adr/0001-electron-runtime.md) 与 [docs/implementation.md](./docs/implementation.md)）。
 >
-> **2.0 目标架构**：Electron / Chromium 单引擎，见 [docs/architecture.md](./docs/architecture.md) 与 [ADR-0001](./docs/adr/0001-electron-runtime.md)。本 README 的安装/二进制获取段落描述**现有发布版**，2.0 代码落地后随发布流程同步。
+> 2.0 的安装/二进制获取、回退与已知差异见下文；命令覆盖与 P4 验收结果见 [docs/implementation.md](./docs/implementation.md#10-p4-验收20-收口)。
 
 ## 安装
 
@@ -34,7 +34,9 @@ Release **zip**（约 150 MiB，解压后约 350 MiB，随 Electron 版本变化
   （旧版旁文件）、可执行文件被截断或 `BT_SHELL_VERSION` 指向另一 tag 时才进入校验 / 重下流程。
 - **并发**：同进程共享 Promise，跨进程用 `<triple>/electron.lock`（持锁期间每 60 秒刷新 mtime 心跳；
   超过 10 分钟无心跳才视为陈旧锁可接管，慢网长下载不会被误接管）。
-- **回退**：旧 Tauri 外壳的可执行文件不会被删除；需要时用 `BT_SHELL_PATH` 指回去（协议兼容，UI 形态不同）。
+- **回退**：旧 Tauri 外壳的可执行文件不会被删除，两种方式（详见 [docs/implementation.md](./docs/implementation.md#103-回退演练e2e-p4-r1r4)）：
+  - `BT_SHELL_PATH=<旧 exe 绝对路径>`：最高优先，直接 spawn，不下载、不替换（推荐）；
+  - `BT_SHELL_VERSION=<旧 tag>`：按该 tag 重新下载 zip 并替换运行时目录（先退出 opencode，避免 Windows 文件锁）。
 - **镜像 / 代理**：`BT_SHELL_DOWNLOAD_BASE` 覆盖下载根；下载优先用系统 `curl`（自动遵循
   `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`），直连失败时回退 Node `fetch`。
 - **完整性 ≠ 来源认证**：`SHA256SUMS` 只保证 zip 与清单一致（防传输损坏 / 半截文件），**不是签名**、不证明
@@ -46,6 +48,13 @@ Release **zip**（约 150 MiB，解压后约 350 MiB，随 Electron 版本变化
 - Windows x64 → `x86_64-pc-windows-msvc`（Electron 自带 Chromium，无需 WebView2）
 - Linux x64 → `x86_64-unknown-linux-gnu`（zip 解压即用，不依赖 WebKitGTK / GTK 系统库；WSLg 需可用的图形栈）
 - 其它平台：暂不提供预编译，请用 `BT_SHELL_PATH` 指定自行构建的可执行文件
+
+**2.0 已知差异**（相对 1.x Tauri）：
+
+- 引擎与体积：单引擎 Electron（zip ≈150 MiB，解压后 ≈350 MiB），不再依赖系统 WebView2 / WebKitGTK；
+- `close` 只关窗、进程保留，需 `open_window` 重开（1.x 的 `/api/close` 会退出进程）；
+- 命令表 **55 条全部可用**（含 `drag` / `touch` / `tap` / `swipe`）；
+- `evaluate` 支持 `await Promise`；假媒体设备只在启动时生效；macOS 不在分发范围。
 
 > **本地开发/调试**：插件优先使用本地 Rust 构建（按 opencode 传入的目录定位 `rust/target/release`，也支持 `CARGO_TARGET_DIR`、源码树的 `<install>/../rust/...` 与 `BT_SHELL_PATH`）；选中的路径与来源会写进日志 `Shell binary: <path> (source=local-dev|env|cargo-target-dir|download-cache)`；找不到时自动回落下载缓存（普通用户不受影响）。
 
@@ -360,6 +369,8 @@ bt_cli({ args: "inject disable --id r1" })
 
 ### 拖拽（drag）
 
+> **2.0 实现**：CDP 拦截式 HTML5 DnD（`Input.setInterceptDrags` + `Input.dragIntercepted` + `Input.dispatchDragEvent`），已在 Electron + `<webview>` guest 实测可用（E2E `p2-batch4` 断言 `dragstart`/`drop`）。
+
 **非批次**（选择器或视口坐标，source/target 各二选一）：
 
 ```text
@@ -379,22 +390,24 @@ drag --actions '[{"press":{"selector":"#card"}},{"scroll":{"selector":".list","d
 ```
 
 - 动作：`move{selector|to,steps?,delay?}`（`steps` 默认 8）、`press{selector|to}`、`scroll{selector?,dx?,dy?}`、`wait{ms}`、`release{selector|to}`
-- 状态机：**press 前不能 move/scroll/release**；release 后不能再有动作；press 时已按下 → 报错。`release` 可省略，执行器 **try/finally 自动补释放**（中途失败也会先释放按键）
+- 状态机：**press 前不能 move/scroll/release**；release 后不能再有动作；press 时已按下 → 报错。2.0 批次**必须以 `release` 收尾**（缺 `release` 直接报错）；执行器仍用 **try/finally** 兜底释放按键
 - 每个 `selector` 同样取可视中心；不可见/找不到即报错并保证释放。`press` 坐标越界直接报错且不发事件；`move`/`release` 坐标允许越界
 - `scroll`：带 `selector` 时把该容器 `scrollLeft/scrollTop` 加上 `dx/dy`，并在滚动后于当前坐标重新派发 `dragOver`（不再额外注入 wheel，避免双倍滚动）；不带 `selector` 时仍注入 wheel。两种路径都在滚动后重新 `dragOver`
 
-**限制**：仅 Windows；iframe 内元素不支持；目标不在 DOM 的虚拟列表不会自动滚动查找。
+**限制**：iframe 内元素不支持；目标不在 DOM 的虚拟列表不会自动滚动查找；拦截链路依赖 Chromium CDP（Electron 承载，跨平台同一路径）。
 
 > ⚠️ **行为变更（v1.14.0）**：旧调用若源/目标不同屏（可视交集为空），现在会明确报 `not visible`；此前会静默取矩形中心导致落点偏移，不会报错。
 
 ### 触摸输入（touch / tap / swipe）
+
+> **2.0 实现**：CDP 触摸仿真与 `Input.dispatchTouchEvent`，导航后仿真缓存自动失效重开。
 
 - 首次触摸命令会启用触摸仿真（`navigator.maxTouchPoints = 5`），之后保持启用；页面导航/重建后下次触摸会重新启用；不影响鼠标命令。
 - `touch --actions '<json>'`：点集动作 `down/move/up/wait`。`down`/`move` 的点可用 `{"x","y"}` 或 `{"selector","align":"center"}`（取可视中心）；`radius` 默认 1、`force` 默认 1.0。`move` 必须携带当前全部按下点，最多 5 指；`id` 按按下顺序分配并跨步骤保持。**批次必须以 `up` 收尾**（缺 `up` 直接报错，不会遗留按下状态）。长按 = `down → wait → up`；长按拖拽 = `down → wait → move → up`。
 - `tap [--selector|--x --y] [--pointer touch|mouse]`：默认触摸（`touchStart → touchEnd`），`--pointer mouse` 改为鼠标点击。
 - `swipe --from "x,y" --to "x,y" [--steps 8] [--duration ms]`：单指移动序列；`duration` 为总时长，按 steps 均分。
 - `drag --pointer touch`：复用 drag 的坐标/可见性/批次/scroll 语义，底层为 `touchStart → touchMove×N → touchEnd`，不启用鼠标拖拽拦截；默认 `--pointer mouse` 行为不变。
-- 限制：非 Windows 明确报未实现；触摸仅透传 radius/force 数值，不模拟真实压力/面积；超过 5 指报错。**触摸通道不会触发 HTML5 DnD**（原生拖拽走鼠标拦截通道；`drag --pointer touch` 是触摸序列，仅供监听 touch 事件的页面使用）。
+- 限制：触摸仅透传 radius/force 数值，不模拟真实压力/面积；超过 5 指报错。**触摸通道不会触发 HTML5 DnD**（原生拖拽走鼠标拦截通道；`drag --pointer touch` 是触摸序列，仅供监听 touch 事件的页面使用）。
 ## 设备预设 / 尺寸语义
 
 > ⚠️ **行为变更（v1.8.0）**：`resize` 与 `set_device` 的宽高一律指**页面内容区（视口）**尺寸，不再是 OS 窗口尺寸。窗口高 = 内容区高 + 工具栏 72px。**旧脚本若按窗口尺寸理解，高度会偏 72px**。API 返回同时给出 `content` 与 `window` 两组尺寸便于核对。

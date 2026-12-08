@@ -136,6 +136,25 @@ export async function queryVisibleCenterWith(
   return asVisibleCenter(value);
 }
 
+/**
+ * 取元素可见中心且**不自动滚动**（drag/touch 用，避免源/目标互相滚走）。
+ * 错误口径与 1.x `center_script` 一致：`not found (<selector>)` / `center not visible (<selector>)`。
+ */
+export async function requireVisibleCenterNoScrollWith(
+  evaluate: EvaluateFn,
+  selector: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<Point> {
+  if (!selector || !selector.trim()) throw new Error("selector is required");
+  const result = await queryVisibleCenterWith(evaluate, selector, timeoutMs, signal);
+  if (!result.exists) throw new Error(`not found (${selector})`);
+  if (!result.visible || !result.center) {
+    throw new Error(`center not visible (${selector})${result.reason ? `: ${result.reason}` : ""}`);
+  }
+  return result.center;
+}
+
 async function waitForStableCenter(
   evaluate: EvaluateFn,
   selector: string,

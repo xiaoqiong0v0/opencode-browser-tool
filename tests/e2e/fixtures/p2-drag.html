@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>P2 Drag Fixture</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; }
+    #drag-list {
+      height: 140px; width: 260px; overflow: auto;
+      border: 1px solid #999; background: #fafafa;
+    }
+    #drag-list .item {
+      height: 40px; line-height: 40px; padding-left: 12px;
+      border-bottom: 1px solid #ddd; background: #fff; cursor: grab;
+      user-select: none;
+    }
+    #drag-list .spacer { height: 600px; }
+    #drop-zone {
+      margin-top: 20px; width: 260px; height: 120px;
+      border: 2px dashed #4caf50; display: flex; align-items: center; justify-content: center;
+    }
+    #drop-zone.over { background: #e8f5e9; }
+    #hidden-source { display: none; }
+    #log { white-space: pre-wrap; font-family: monospace; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>P2 Drag Fixture</h1>
+
+  <div id="drag-list">
+    <div class="item" id="item-a" draggable="true" data-id="a">Item A</div>
+    <div class="item" id="item-b" draggable="true" data-id="b">Item B</div>
+    <div class="item" id="item-c" draggable="true" data-id="c">Item C</div>
+    <div class="spacer"></div>
+  </div>
+
+  <div id="drop-zone">drop here</div>
+  <div id="hidden-source" draggable="true">hidden</div>
+  <p>dropped: <span id="dropped">-</span></p>
+  <pre id="log"></pre>
+
+  <script>
+    window.__events = [];
+    window.__overCount = 0;
+    function log(name, detail) {
+      window.__events.push(detail === undefined ? name : name + ":" + detail);
+      document.getElementById("log").textContent = window.__events.join("\n");
+    }
+    for (const item of document.querySelectorAll("#drag-list .item")) {
+      item.addEventListener("dragstart", (event) => {
+        event.dataTransfer.setData("text/plain", item.dataset.id);
+        event.dataTransfer.effectAllowed = "move";
+        log("dragstart", item.dataset.id);
+      });
+      item.addEventListener("dragend", () => log("dragend", item.dataset.id));
+    }
+    const list = document.getElementById("drag-list");
+    list.addEventListener("dragenter", (event) => { event.preventDefault(); log("dragenter", "list"); });
+    list.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      window.__overCount += 1;
+    });
+    list.addEventListener("drop", (event) => {
+      event.preventDefault();
+      log("drop", "list:" + event.dataTransfer.getData("text/plain"));
+    });
+
+    const dropZone = document.getElementById("drop-zone");
+    dropZone.addEventListener("dragenter", (event) => { event.preventDefault(); dropZone.classList.add("over"); });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("over"));
+    dropZone.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      window.__overCount += 1;
+    });
+    dropZone.addEventListener("drop", (event) => {
+      event.preventDefault();
+      dropZone.classList.remove("over");
+      const id = event.dataTransfer.getData("text/plain");
+      document.getElementById("dropped").textContent = id;
+      log("drop", id);
+    });
+  </script>
+</body>
+</html>
