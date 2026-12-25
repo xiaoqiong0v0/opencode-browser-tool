@@ -601,6 +601,33 @@ async function main() {
     await hostUi.evaluate("document.getElementById('btn-panel-close').click()");
     await hostUi.waitFor("document.getElementById('bt-panel')?.classList.contains('open') === false", "panel close button closes");
 
+    // ---- 面板打开时：地址栏回车 / 新建标签 / 切换标签 自动收起面板 ----
+    await hostUi.clickSelector("#btn-panel", "panel button");
+    await hostUi.waitFor("document.getElementById('bt-panel')?.classList.contains('open') === true", "panel opens before address Enter");
+    await hostUi.evaluate(`(() => {
+      const input = document.getElementById('addr');
+      input.focus();
+      input.value = ${JSON.stringify(urlA)};
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      return true;
+    })()`);
+    await hostUi.waitFor("document.getElementById('bt-panel')?.classList.contains('open') === false", "address bar Enter closes panel");
+
+    await hostUi.clickSelector("#btn-panel", "panel button");
+    await hostUi.waitFor("document.getElementById('bt-panel')?.classList.contains('open') === true", "panel opens before new tab");
+    await hostUi.clickSelector("#btn-add", "new tab button");
+    await hostUi.waitFor("document.getElementById('bt-panel')?.classList.contains('open') === false", "new tab closes panel");
+    await hostUi.waitFor("document.querySelectorAll('#tabs .tab').length === 2", "new tab created");
+
+    await hostUi.clickSelector("#btn-panel", "panel button");
+    await hostUi.waitFor("document.getElementById('bt-panel')?.classList.contains('open') === true", "panel opens before switch tab");
+    await hostUi.evaluate("document.querySelector('#tabs .tab:not(.active)')?.click()");
+    await hostUi.waitFor("document.getElementById('bt-panel')?.classList.contains('open') === false", "switch tab closes panel");
+
+    // 关闭多出的标签，恢复单标签状态
+    await hostUi.evaluate("document.querySelector('#tabs .tab:not(.active) .tab-close')?.click()");
+    await hostUi.waitFor("document.querySelectorAll('#tabs .tab').length === 1", "extra tab closed");
+
     // ---- 批注：工具栏进入 → 覆盖层 active → 点击页面生成记录 → Escape 退出 ----
     await api("/api/navigate", { url: urlA });
     await waitFor(

@@ -27,10 +27,15 @@ export interface AddressBarApi {
 /**
  * 地址栏 hook。
  *
- * @param activeTab 当前激活标签（对象变化即触发一次联动同步）
- * @param refresh   导航后刷新工具栏状态
+ * @param activeTab        当前激活标签（对象变化即触发一次联动同步）
+ * @param refresh          导航后刷新工具栏状态
+ * @param closePanelIfOpen 回车导航成功后收起面板（可选）
  */
-export function useAddressBar(activeTab: TabItem | undefined, refresh: () => Promise<void>): AddressBarApi {
+export function useAddressBar(
+  activeTab: TabItem | undefined,
+  refresh: () => Promise<void>,
+  closePanelIfOpen?: () => void,
+): AddressBarApi {
   const inputRef = useRef<HTMLInputElement>(null);
   const [clearVisible, setClearVisible] = useState(false);
   const activeUrl = activeTab?.url;
@@ -53,11 +58,12 @@ export function useAddressBar(activeTab: TabItem | undefined, refresh: () => Pro
       void btInvoke("toolbar_navigate", { url })
         .then(() => {
           input.blur();
+          closePanelIfOpen?.();
           void refresh();
         })
         .catch(() => {});
     },
-    [refresh],
+    [refresh, closePanelIfOpen],
   );
 
   const onInput = useCallback((event: InputEvent<HTMLInputElement>) => {

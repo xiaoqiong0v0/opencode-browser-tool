@@ -6,10 +6,11 @@ import { X } from "lucide-react";
 export interface AddressBarProps {
   activeTab: TabItem | undefined;
   refresh: () => Promise<void>;
+  closePanelIfOpen?: () => void;
 }
 
-export function AddressBar({ activeTab, refresh }: AddressBarProps) {
-  const address = useAddressBar(activeTab, refresh);
+export function AddressBar({ activeTab, refresh, closePanelIfOpen }: AddressBarProps) {
+  const address = useAddressBar(activeTab, refresh, closePanelIfOpen);
   return (
     <div className="addr-wrap">
       <input

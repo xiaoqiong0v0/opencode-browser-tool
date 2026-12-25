@@ -15,6 +15,7 @@ export interface ActionsBarProps {
   onToggleAnnotate: () => void;
   onShotNow: () => void;
   onShowDownloads: () => void;
+  closePanelIfOpen: () => void;
 }
 
 export function ActionsBar(props: ActionsBarProps) {
@@ -35,7 +36,7 @@ export function ActionsBar(props: ActionsBarProps) {
       <div id="btn-reload" className="nav-btn" title="刷新" onClick={() => nav("toolbar_reload")}>
         <RotateCw />
       </div>
-      <AddressBar activeTab={activeTab} refresh={refresh} />
+      <AddressBar activeTab={activeTab} refresh={refresh} closePanelIfOpen={props.closePanelIfOpen} />
       <button
         id="btn-annotate"
         className={"tool-btn" + (modes.annotate ? " active" : "")}

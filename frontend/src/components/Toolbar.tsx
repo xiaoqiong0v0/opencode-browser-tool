@@ -16,19 +16,28 @@ export function Toolbar({ tabsApi, badge }: ToolbarProps) {
   const { state, modes, setModes, setPanelOpenLocal, refresh } = tabsApi;
   const activeTab = state.tabs.find((tab) => tab.id === state.active);
 
+  /** 面板打开时先收起面板（新建/切换标签、地址栏回车导航时调用）。 */
+  const closePanelIfOpen = useCallback(() => {
+    if (!state.panel_open) return;
+    setPanelOpenLocal(false);
+    void btInvoke("toolbar_close_panel").catch(() => {});
+  }, [state.panel_open, setPanelOpenLocal]);
+
   const newTab = useCallback(() => {
+    closePanelIfOpen();
     void btInvoke("toolbar_new_tab", {})
       .then(() => refresh())
       .catch(() => {});
-  }, [refresh]);
+  }, [closePanelIfOpen, refresh]);
 
   const switchTab = useCallback(
     (id: number) => {
+      closePanelIfOpen();
       void btInvoke("toolbar_switch_tab", { id })
         .then(() => refresh())
         .catch(() => {});
     },
-    [refresh],
+    [closePanelIfOpen, refresh],
   );
 
   const closeTab = useCallback(
@@ -91,6 +100,7 @@ export function Toolbar({ tabsApi, badge }: ToolbarProps) {
         onToggleAnnotate={toggleAnnotate}
         onShotNow={shotNow}
         onShowDownloads={showDownloads}
+        closePanelIfOpen={closePanelIfOpen}
       />
     </div>
   );
