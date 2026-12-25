@@ -4,7 +4,7 @@
     "transport": ["electron/transport/**/*.{ts,tsx,js,mjs}"],
     "ops": ["electron/ops/**/*.{ts,tsx,js,mjs}"],
     "driver": ["electron/driver/**/*.{ts,tsx,js,mjs}"],
-    "ui": ["electron/ui/**/*.{ts,tsx,js,mjs}"],
+    "ui": ["electron/ui/**/*.{ts,tsx,js,mjs}", "frontend/src/**/*.{ts,tsx,js,mjs}"],
     "main": ["electron/main.ts", "electron/main/**/*.{ts,tsx,js,mjs}"],
     "shared": ["electron/shared/**/*.{ts,tsx,js,mjs}"]
   },

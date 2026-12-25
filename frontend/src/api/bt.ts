@@ -1,6 +1,5 @@
 // 2.0 UI 桥：只经 preload 暴露的 window.bt（Transport 视图 API + 窗口壳 IPC）。
-// 保留 Tauri 的 invoke/listen/emit 形状，避免面板/工具栏/覆盖层代码大改。
-// 未注入 window.bt（纯浏览器打开）时给出明确错误，不静默降级。
+// 保留 invoke/listen/emit 形状；未注入 window.bt（纯浏览器打开）时给出明确错误，不静默降级。
 
 export interface BtWindowBridge {
   minimize(): Promise<unknown>;
@@ -31,12 +30,12 @@ function bridge(): BtBridge {
   return bt;
 }
 
-/** 调用视图/命令 API（与 @tauri-apps/api/core 的 invoke 同签名）。 */
+/** 调用视图/命令 API。 */
 export function btInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return bridge().invoke<T>(command, args);
 }
 
-/** 订阅 Transport 视图事件（与 @tauri-apps/api/event 的 listen 同签名）。 */
+/** 订阅 Transport 视图事件（回调收到 `{ payload }`）。 */
 export function btListen<T>(
   event: string,
   handler: (event: { payload: T }) => void,

@@ -328,7 +328,8 @@ task 子代理也是会话。直接用子会话 id 作路由键会多开窗口�
 | 记录状态机 | 上限 200（超出丢最旧）；`index` 单调（取当前最后一条 +1，删除末尾记录后可能复用）；发送**只标记 `sent`、不清表**，列表/发送一律只取未发送；待发送队列上限 500、按 `index` 去重、只追加不覆盖（旧实现覆盖会丢未 drain 的批次）；删除/清空只作用于未发送记录（已发送给明确错误）；备注允许改已发送记录 |
 | 面板推送 | 主进程写完状态后**在同步块之外**推 `PANEL_CHANGED_CHANNEL`（载荷只有 `panel_open`）；宿主页收到事件才按需拉一次 `/api/panel/state`，records/modes 各自按签名去重，并发拉取合并为「一次在途 + 一次补拉」；**不再常驻 500ms 轮询** |
 | 保底轮询 | 只为 `tabs-changed` / `downloads-changed` 启动（1s）：无订阅者不建定时器，订阅者全部取消即停表；records / annotate 状态只走主进程推送 |
-| frontend 迁移 | `frontend/src` 已无 Tauri API（`@tauri-apps/api` 依赖与 `invoke`/`listen` 导入全部移除）；`bt-api.ts` 对齐 invoke/listen/emit 形状并转发 `window.bt`，未注入时明确报错（`BT_UI_BRIDGE_MISSING`），不静默降级 |
+| frontend 迁移 | `frontend/src` 已无 Tauri API；`api/bt.ts` 对齐 invoke/listen/emit 形状并转发 `window.bt`，未注入时明确报错（`BT_UI_BRIDGE_MISSING`），不静默降级 |
+| 渲染层（React 19 + Vite） | 唯一 UI 源为 `frontend/`：`index.html` + `vite.config.ts`（构建时注入 CSP、`base: "./"`）；`src/App.tsx` 组合 `components/`（`Toolbar`/`TabStrip`/`AddressBar`/`ActionsBar`/`Panel`/`RecordList`/`DownloadList`/`DevicePanel`/`Overlay`/`Toast`/`Scrim`）、`hooks/`（`useTabs`/`useAddressBar`/`usePanel`/`useRecords`/`useDownloads`/`useTheme`/`useOverlay`/`useDownloadBadge`）、`api/bt.ts`（`window.bt` 封装）、`lib/`（纯逻辑，单测直接跑 TS 源）与 `styles/`（CSS 变量明暗主题）。构建：`npm --prefix frontend run build`（或 `npm run build:frontend`）→ `frontend/dist/{index.html,assets/*}`；旧 `frontend/src/*.ts`、`*.html` 三页与 `electron/ui/static/panel.html` 已删除 |
 | legacy 例外 | `frontend/src/page-bridge.ts` 已删，`layers.json` 的 legacy 白名单随之移除；R8 现在零例外 |
 | 验证 | `npm run test:ops`（含 `p2-batch3b.test.ts` 假 Driver 用例）、`tests/e2e/p2-batch3b.mjs`（独立端口 + 独立 user-data-dir，按 PID 收尾）、`p2-batch2` / `p2-batch1` / `p1-smoke`、两套 `tsc --noEmit`、`npm test` 与 `frontend` 构建全绿 |
 
@@ -376,6 +377,8 @@ Driver 是唯一引擎入口，内部同时封装 CDP 与 Electron 原生会话�
 | 覆盖层 | 透明叠加；批注/截图选区；高亮 | 普通模式鼠标穿透，批注模式拦截；只调 `/api/overlay/*` |
 | 面板 | AI 功能区/配置/下载/记录列表 | 只调 `/api/panel/*`；不直接读文件或调 CDP |
 
+- 渲染层为 **React 19 + Vite + TypeScript**（`frontend/`）：`components/` 组件、`hooks/` 状态与事件订阅、`api/bt.ts` 封装 `window.bt`、`styles/` 主题样式；组件保留 E2E 依赖的 DOM id（`#bt-toolbar`、`#tabs`、`#btn-*`、`#dl-badge`、`#bt-panel`、`#panel-app`、`#records`、`#bt-overlay`、`#bt-toast`、`#bt-scrim` 等）。构建命令：`npm --prefix frontend run build`（根 `npm run build:frontend` 含安装）。
+- 宿主壳仅剩 `bt-ui://app` 协议服务：`/` → `frontend/dist/index.html`，`/assets/*` 按扩展名白名单 + containment 校验；`electron/ui/` 不保留静态 HTML。
 - 窗口壳（最小化/关闭/拖拽/置顶）走 Electron 窗口 IPC；不承载命令语义。
 - 前端构建产物只来自 `frontend/`；不在运行时拼 HTML 或注入远程脚本。
 - 视图可以缓存展示状态，但业务真源在 Ops/Transport；刷新/重连后以服务端为准。
@@ -408,8 +411,9 @@ Driver 是唯一引擎入口，内部同时封装 CDP 与 Electron 原生会话�
 - 包内结构：`app.asar`（`electron/dist/**` + `package.json`）、`resources/frontend/dist/**`（`extraResources`）、
   应用根的可执行文件（Windows `bt-shell.exe` / Linux `bt-shell`）。`node_modules` 不打入（main/preload 已由 esbuild 全量打包）。
 - 本地 Electron 走 `electronDist: node_modules/electron/dist`，打包不联网下载 Electron。
+- 前端构建：`npm --prefix frontend install` + `npm --prefix frontend run build`（Vite → `frontend/dist/{index.html,assets/*}`）；根 `npm run build:frontend` 等价串起两步。
 - 一键：`npm run package`（electron build → frontend build → electron-builder）；校验：`npm run verify:package`
-  （解压 → 可执行文件 / `resources/app.asar` / `resources/frontend/dist` / 体积 / sha256）；实跑：`npm run test:e2e:p3`
+  （解压 → 可执行文件 / `resources/app.asar` / `resources/frontend/dist`（index.html + 入口脚本）/ 体积 / sha256）；实跑：`npm run test:e2e:p3`
   （解压产物起实例，跑 status/evaluate/navigate/screenshot，并用 `BT_UI_SELFTEST=1` 验证 `bt-ui://` 静态资源与 preload 从 asar 加载）。
 
 **插件侧（`src/binary.ts` + `src/util/unzip.ts`）**
@@ -424,9 +428,10 @@ Driver 是唯一引擎入口，内部同时封装 CDP 与 Electron 原生会话�
 | 替换 | 解压到同盘 `<triple>/.extract-<pid>-<ts>` → 找可执行文件所在根 → 旧运行时改名为备份 → `rename` 新目录 → 删备份（失败回滚；删不掉只记日志，启动时清理遗留 `.old-*`） |
 | 旁文件 | `<triple>/electron/bt-shell.version.json`；保留旧旁文件未知字段，`runtime`/`archive`/`executable`/`executableSize` 为 2.0 新增 |
 
-**asar 加载**：`bt-ui://` 协议仍用 `net.fetch(file://<staticDir>)`；`staticDir` 位于 `app.asar` 内。打包后由
-`BT_UI_SELFTEST=1` 在宿主页 `fetch("bt-ui://app")` / `fetch("bt-ui://app/panel-ui.js")` 并检查 `window.bt`，
-结果写入 `<user-data-dir>/ui-selftest.json`（Windows GUI 进程 stdout 可能不被父进程捕获）。
+**asar 加载**：`bt-ui://` 协议用 `net.fetch(file://<resources/frontend/dist/...>)` 提供 Vite 产物（`index.html` +
+`assets/*`；路径经白名单 + containment 校验）；打包后由 `BT_UI_SELFTEST=1` 在宿主页 `fetch("bt-ui://app")`、
+从 `index.html` 解析入口 `<script src>` 再 `fetch` 该资源并检查 `window.bt`，结果写入
+`<user-data-dir>/ui-selftest.json`（Windows GUI 进程 stdout 可能不被父进程捕获）。
 
 **已知边界**：Windows 上运行时目录内的 exe 被正在运行的实例占用时，目录 rename 会失败；代码明确报错
 「请先关闭 bt-shell」，不做半吊子覆盖。

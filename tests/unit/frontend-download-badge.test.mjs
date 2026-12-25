@@ -1,4 +1,4 @@
-// 工具栏下载角标纯逻辑单测（frontend/src/download-badge.ts）
+// 工具栏下载角标纯逻辑单测（frontend/src/lib/download-badge.ts）
 // 行为契约：有新下载（开始/完成）置未读，角标一直显示直到用户打开「下载」视图才清；
 // 下载视图打开期间新事件不累加未读；新下载开始（progress）→ 脉冲 + title 换成文件名。
 // 直接导入 TS 源（Node 24 默认类型擦除），不起浏览器、不依赖 Tauri。
@@ -16,7 +16,7 @@ import {
   isDownloadStart,
   seedUnreadFromSnapshot,
   setDownloadViewOpen,
-} from "../../frontend/src/download-badge.ts";
+} from "../../frontend/src/lib/download-badge.ts";
 
 test("countInProgressDownloads: 统计各组 items 中的 progress", () => {
   const snapshot = {

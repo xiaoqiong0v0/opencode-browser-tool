@@ -1,0 +1,177 @@
+/* 工具栏样式（前缀 #bt-toolbar） */
+    /* =====================================================================
+       工具栏（前缀 #bt-toolbar）
+       ===================================================================== */
+    #bt-toolbar #tab-row {
+      display: flex; align-items: flex-start; gap: 4px;
+      padding: 4px 4px 0; position: relative; min-height: 0;
+    }
+    #bt-toolbar #tab-row > * { margin-bottom: 4px; }
+    /* custom 模式（Windows/macOS 无边框自绘）：工具栏自带窗口按钮是唯一一套窗口控件。 */
+    #bt-toolbar #win-btns { display: flex; align-items: center; }
+    /* custom 模式无边框窗口拖拽区：工具栏空白可拖动；交互元素全部 no-drag（否则点不动） */
+    #bt-toolbar #tab-row { -webkit-app-region: drag; }
+    #bt-toolbar #drag-zone { -webkit-app-region: drag; }
+    #bt-toolbar #tab-row > *:not(#drag-zone),
+    #bt-toolbar button,
+    #bt-toolbar input,
+    #bt-toolbar #nav-row,
+    #bt-toolbar #nav-row * { -webkit-app-region: no-drag; }
+    /* native 模式（Linux 系统原生边框）：隐藏自绘窗口按钮，关闭 app-region 拖拽（由系统接管）。 */
+    [data-frame="native"] #bt-toolbar #win-btns { display: none; }
+    [data-frame="native"] #bt-toolbar #tab-row,
+    [data-frame="native"] #bt-toolbar #drag-zone { -webkit-app-region: no-drag; }
+    #bt-toolbar .win-btn {
+      flex-shrink: 0; width: 40px; height: 24px; border-radius: 5px;
+      display: flex; align-items: center; justify-content: center;
+      color: var(--btn-fg); cursor: pointer; font-size: 13px; line-height: 1;
+    }
+    #bt-toolbar .win-btn:hover { background: var(--btn-hover); }
+    #bt-toolbar #win-close:hover { background: #e81123; color: #fff; }
+    #bt-toolbar .fold-btn {
+      flex-shrink: 0; width: 22px; height: 24px; border-radius: 5px;
+      display: flex; align-items: center; justify-content: center;
+      color: var(--btn-fg); cursor: pointer; font-size: 12px; line-height: 1;
+    }
+    #bt-toolbar .fold-btn:hover { background: var(--btn-hover); }
+    #bt-toolbar #tabs { display: flex; align-items: center; gap: 4px; overflow-x: auto; flex: 0 1 auto; margin-bottom: 0; }
+    #bt-toolbar #tabs::-webkit-scrollbar { height: 0; }
+    /* 折叠态:隐藏溢出标签(不显示横向滚动条),由展开箭头打开标签列表 */
+    #bt-toolbar #tab-row.folded #tabs { overflow-x: hidden; }
+    #bt-toolbar #tab-expand[hidden] { display: none; }
+    #bt-toolbar #tab-expand.open { background: var(--btn-hover); }
+    /* 标签列表下拉:绝对定位在箭头下方,可超出工具栏高度;主题沿用工具栏变量 */
+    #bt-toolbar #tab-list {
+      position: absolute; z-index: 5;
+      min-width: 180px; width: max-content; max-width: min(320px, calc(100vw - 16px));
+      max-height: min(320px, calc(100vh - 88px));
+      margin: 0; padding: 4px; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 2px;
+      background: var(--bg); color: var(--fg);
+      border: 1px solid var(--border); border-radius: 8px;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+      -webkit-app-region: no-drag;
+    }
+    #bt-toolbar #tab-list[hidden] { display: none; }
+    #bt-toolbar #tab-list * { -webkit-app-region: no-drag; }
+    #bt-toolbar #tab-list .tab-item {
+      flex-shrink: 0; display: flex; align-items: center; gap: 6px;
+      height: 26px; padding: 0 8px; border-radius: 5px;
+      color: var(--btn-fg); cursor: pointer;
+    }
+    #bt-toolbar #tab-list .tab-item:hover { background: var(--btn-hover); }
+    #bt-toolbar #tab-list .tab-item.active { background: var(--btn-bg); color: var(--fg); }
+    #bt-toolbar #tab-list .tab-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #bt-toolbar #tab-list .tab-item-close {
+      flex-shrink: 0; width: 15px; height: 15px; line-height: 1;
+      border-radius: 3px; color: var(--btn-fg);
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    #bt-toolbar #tab-list .tab-item-close:hover { background: #e81123; color: #fff; }
+    #bt-toolbar #tab-list .tab-item-close svg { width: 12px; height: 12px; }
+    #bt-toolbar #drag-zone { flex: 1; align-self: stretch; min-width: 48px; }
+    #bt-toolbar .tab {
+      height: 100%; position: relative; flex-shrink: 0;
+      display: flex; flex-direction: column;
+    }
+    #bt-toolbar .tab-top {
+      display: flex; align-items: center; gap: 6px;
+      height: 24px; max-width: 170px; min-width: 70px;
+      padding: 0 8px; box-sizing: border-box;
+      border-radius: 7px;
+      background: color-mix(in srgb, var(--bg) 90%, var(--fg) 5%); color: var(--btn-fg);
+      white-space: nowrap; cursor: pointer;
+    }
+    #bt-toolbar .tab-top:hover { background: color-mix(in srgb, var(--bg) 80%, var(--fg) 8%); }
+    #bt-toolbar .tab.active .tab-top {
+      background: var(--btn-bg); color: var(--fg);
+      border-radius: 7px 7px 0 0;
+    }
+    #bt-toolbar .tab-link { display: none; height: 4px; background: var(--btn-bg); }
+    #bt-toolbar .tab.active .tab-link { display: block; }
+    #bt-toolbar .tab-fav {
+      flex-shrink: 0; width: 14px; height: 14px; border-radius: 2px;
+      background: color-mix(in srgb, var(--bg) 70%, var(--fg) 10%);
+      display: inline-flex; align-items: center; justify-content: center; font-size: 11px; line-height: 1;
+    }
+    #bt-toolbar .tab-title { overflow: hidden; text-overflow: ellipsis; line-height: 1; }
+    #bt-toolbar .tab-close {
+      flex-shrink: 0; width: 15px; height: 15px; line-height: 1; text-align: center;
+      border-radius: 3px; color: var(--btn-fg); font-size: 12px;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    #bt-toolbar .tab-close:hover { background: #e81123; color: #fff; }
+    #bt-toolbar #btn-add {
+      flex-shrink: 0; width: 22px; height: 24px; border-radius: 5px;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--btn-bg); color: var(--btn-fg); cursor: pointer; font-size: 15px; line-height: 1;
+    }
+    #bt-toolbar #btn-add:hover { background: var(--btn-hover); }
+    #bt-toolbar #nav-row {
+      display: flex; align-items: center; gap: 6px; padding: 5px 8px;
+      background: var(--btn-bg);
+    }
+    #bt-toolbar .nav-btn {
+      flex-shrink: 0; width: 30px; height: 26px; border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      background: color-mix(in srgb, var(--btn-bg) 80%, var(--fg) 10%); color: var(--btn-fg); cursor: pointer; font-size: 14px;
+    }
+    #bt-toolbar .nav-btn:hover { background: var(--btn-hover); }
+    #bt-toolbar .addr-wrap { position: relative; flex: 1; min-width: 60px; display: flex; align-items: center; }
+    #bt-toolbar #addr {
+      flex: 1; width: 100%; min-width: 0; padding: 5px 26px 5px 10px; border: 1px solid var(--border);
+      border-radius: 14px; background: var(--bg); color: var(--btn-fg); font: 13px system-ui; outline: none;
+      transition: color 0.15s, border-color 0.15s;
+    }
+    #bt-toolbar #addr:focus { color: var(--fg); border-color: var(--accent); }
+    #bt-toolbar .addr-clear {
+      position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+      width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      background: color-mix(in srgb, var(--bg) 70%, var(--fg) 25%); color: var(--btn-fg);
+      cursor: pointer; opacity: 0.75;
+    }
+    #bt-toolbar .addr-clear:hover { opacity: 1; background: var(--btn-hover); }
+    #bt-toolbar .addr-clear[hidden] { display: none; }
+    #bt-toolbar .addr-clear svg { width: 10px; height: 10px; }
+    #bt-toolbar #btn-panel {
+      flex-shrink: 0; padding: 5px 10px; border: 1px solid var(--border); border-radius: 14px;
+      background: var(--btn-bg); color: var(--btn-fg); cursor: pointer; font: 13px system-ui;
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    #bt-toolbar #btn-panel:hover { background: var(--btn-hover); }
+    #bt-toolbar #btn-panel.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    #bt-toolbar .tool-btn {
+      flex-shrink: 0; padding: 4px 10px; border: 1px solid var(--border); border-radius: 14px;
+      background: color-mix(in srgb, var(--btn-bg) 80%, var(--fg) 10%); color: var(--btn-fg);
+      cursor: pointer; font: 13px system-ui; display: flex; align-items: center; gap: 4px;
+    }
+    #bt-toolbar .tool-btn svg { width: 14px; height: 14px; }
+    #bt-toolbar .tool-btn:hover { background: var(--btn-hover); }
+    #bt-toolbar .tool-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    #bt-toolbar #btn-downloads { position: relative; z-index: 1; }
+    #bt-toolbar .dl-badge {
+      position: absolute; top: -5px; right: -5px;
+      min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box;
+      display: inline-flex; align-items: center; justify-content: center;
+      border-radius: 8px; background: #e81123; color: #fff;
+      font: 600 10px/1 system-ui, sans-serif; letter-spacing: 0;
+      pointer-events: none;
+    }
+    #bt-toolbar .dl-badge[hidden] { display: none; }
+    @keyframes dl-badge-pulse {
+      0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(232, 17, 35, 0.7); }
+      50% { transform: scale(1.35); }
+      100% { transform: scale(1); box-shadow: 0 0 0 6px rgba(232, 17, 35, 0); }
+    }
+    #bt-toolbar .dl-badge.pulse { animation: dl-badge-pulse 1s ease-out; }
+    @media (max-width: 479px) {
+      #bt-toolbar .btn-label { display: none; }
+    }
+    #bt-toolbar .win-btn svg { width: 12px; height: 12px; }
+    #bt-toolbar .fold-btn svg { width: 14px; height: 14px; }
+    #bt-toolbar #btn-add svg { width: 14px; height: 14px; }
+    #bt-toolbar .nav-btn svg { width: 16px; height: 16px; }
+    #bt-toolbar .tab-fav svg { width: 12px; height: 12px; }
+    #bt-toolbar .tab-close svg { width: 12px; height: 12px; }
+    #bt-toolbar #btn-panel svg { width: 14px; height: 14px; }

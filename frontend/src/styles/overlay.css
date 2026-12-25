@@ -1,0 +1,94 @@
+/* 覆盖层样式（前缀 #bt-overlay） */
+    /* =====================================================================
+       覆盖层（前缀 #bt-overlay，变量定义在 #bt-overlay 上）
+       ===================================================================== */
+    #bt-overlay #canvas { display: block; width: 100%; height: 100%; }
+    #bt-overlay #note-pop {
+      position: fixed; z-index: 10000; display: none;
+      min-width: 220px; max-width: 320px; pointer-events: auto;
+    }
+    #bt-overlay #note-pop .box {
+      background: var(--pop-bg); border: 1px solid var(--pop-border); border-radius: 8px;
+      padding: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, .5);
+    }
+    #bt-overlay #note-pop .box-title { font-size: 12px; color: var(--title-fg); margin-bottom: 6px; }
+    #bt-overlay #note-pop textarea {
+      width: 100%; height: 56px; min-height: 40px; max-height: 200px;
+      resize: vertical; box-sizing: border-box;
+      background: var(--input-bg); color: var(--pop-fg); border: 1px solid #444; border-radius: 5px;
+      padding: 6px; font: 13px system-ui; outline: none;
+    }
+    #bt-overlay #note-pop .btns { display: flex; gap: 6px; margin-top: 8px; }
+    #bt-overlay #note-pop .btns button {
+      flex: 1; padding: 5px 0; border: none; border-radius: 5px; cursor: pointer;
+      font: 13px system-ui; display: flex; align-items: center; justify-content: center;
+    }
+    #bt-overlay #note-pop .btns button svg { width: 16px; height: 16px; }
+    #bt-overlay #note-pop #note-pop-ok { background: #4a6d5a; color: #fff; }
+    #bt-overlay #note-pop #note-pop-ok:hover { background: #5a7d6a; }
+    #bt-overlay #note-pop #note-pop-send { background: #3b5bdb; color: #fff; }
+    #bt-overlay #note-pop #note-pop-send:hover { background: #4a6ae0; }
+    #bt-overlay #note-pop #note-pop-cancel { background: var(--btn-bg); color: var(--btn-fg); }
+    #bt-overlay #note-pop #note-pop-cancel:hover { background: var(--btn-hover); }
+    #bt-overlay #mask {
+      position: fixed; inset: 0; z-index: 9000; display: none;
+      background: rgba(0, 0, 0, 0.35);
+    }
+    #bt-overlay #shot-preview {
+      position: fixed; inset: 0; z-index: 10001; display: none;
+      background: rgba(0, 0, 0, 0.72); align-items: center; justify-content: center;
+      flex-direction: column; gap: 10px;
+    }
+    #bt-overlay #shot-preview.show { display: flex; }
+    #bt-overlay #shot-preview .preview-box {
+      display: flex; flex-direction: column; align-items: center; gap: 10px;
+      max-width: 92vw; max-height: 92vh; position: relative;
+    }
+    #bt-overlay #shot-preview .shot-viewport {
+      max-width: 92vw; max-height: 76vh; width: 92vw;
+      overflow: hidden; position: relative;
+      border: 2px solid var(--pop-border); border-radius: 6px;
+      background: var(--shot-bg); box-shadow: 0 8px 30px rgba(0, 0, 0, .6);
+      display: flex; align-items: center; justify-content: center;
+    }
+    #bt-overlay #shot-preview .shot-img-wrap { position: relative; display: inline-flex; }
+    #bt-overlay #shot-preview .shot-viewport img {
+      display: block; user-select: none;
+      max-width: 92vw; max-height: 76vh;
+    }
+    #bt-overlay #crop-layer { position: absolute; inset: 0; pointer-events: none; }
+    #bt-overlay #crop-box {
+      position: absolute; border: 2px solid #4caf50; background: transparent;
+      box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.5);
+      display: none; box-sizing: border-box;
+    }
+    #bt-overlay #crop-box.crop-active { display: block; }
+    #bt-overlay .crop-handle {
+      position: absolute; width: 11px; height: 11px; background: #fff;
+      border: 2px solid #4caf50; border-radius: 2px; box-sizing: border-box;
+    }
+    #bt-overlay .crop-handle.nw { left: -6px; top: -6px; cursor: nwse-resize; }
+    #bt-overlay .crop-handle.ne { right: -6px; top: -6px; cursor: nesw-resize; }
+    #bt-overlay .crop-handle.sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
+    #bt-overlay .crop-handle.se { right: -6px; bottom: -6px; cursor: nwse-resize; }
+    #bt-overlay #shot-preview .shot-bar {
+      display: flex; align-items: center; gap: 8px; width: 100%;
+      background: var(--pop-bg); border: 1px solid var(--pop-border); border-radius: 8px;
+      padding: 8px 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, .5);
+    }
+    #bt-overlay #shot-preview textarea {
+      flex: 1; height: 34px; resize: none; background: var(--input-bg); color: var(--pop-fg);
+      border: 1px solid #444; border-radius: 5px; padding: 6px; font: 13px system-ui; outline: none;
+    }
+    #bt-overlay #shot-preview .shot-btns { display: flex; gap: 6px; }
+    #bt-overlay #shot-preview .shot-btns button {
+      width: 36px; height: 34px; border: none; border-radius: 5px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #bt-overlay #shot-preview .shot-btns button svg { width: 17px; height: 17px; }
+    #bt-overlay #shot-save { background: #4a6d5a; color: #fff; }
+    #bt-overlay #shot-save:hover { background: #5a7d6a; }
+    #bt-overlay #shot-cancel { background: var(--btn-bg); color: var(--btn-fg); }
+    #bt-overlay #shot-cancel:hover { background: var(--btn-hover); }
+    #bt-overlay #shot-send { background: #3b5bdb; color: #fff; }
+    #bt-overlay #shot-send:hover { background: #4a6ae0; }

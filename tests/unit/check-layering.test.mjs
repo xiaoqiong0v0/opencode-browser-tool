@@ -16,7 +16,7 @@ const config = {
     driver: ["electron/driver/**/*.{ts,tsx,js,mjs}"],
     ops: ["electron/ops/**/*.{ts,tsx,js,mjs}"],
     transport: ["electron/transport/**/*.{ts,tsx,js,mjs}"],
-    ui: ["electron/ui/**/*.{ts,tsx,js,mjs}"],
+    ui: ["electron/ui/**/*.{ts,tsx,js,mjs}", "frontend/src/**/*.{ts,tsx,js,mjs}"],
     shared: ["electron/shared/**/*.{ts,tsx,js,mjs}"],
     tool: ["src/**/*.{ts,tsx,js,mjs}"],
   },

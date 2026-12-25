@@ -1,10 +1,12 @@
 /**
  * 主进程 ↔ 宿主页的标签托管 IPC 契约。
  *
- * 宿主页（承载 panel.html 的渲染进程）持有全部 `<webview>` 元素；主进程只发
+ * 宿主页（bt-ui://app 渲染进程）持有全部 `<webview>` 元素；主进程只发
  * 增/删/切换指令，并在 `did-attach-webview` 拿到 guest WebContents 后经
  * `webContents.fromId` 接管。本文件只放通道名与载荷类型，不放状态、不碰 Electron。
  */
+
+import type { ThemeMode } from "./theme.js";
 
 /** 标签托管通道名（主进程 → 宿主页）。 */
 export const TAB_HOST_CHANNELS = {
@@ -46,4 +48,11 @@ export const PANEL_CHANGED_CHANNEL = "bt:panel-changed";
 
 export interface PanelChangedPayload {
   panel_open: boolean;
+}
+
+/** 宿主页 → 主进程：主题模式变化（主进程据此解析实际主题并更新窗口/guest 背景）。 */
+export const THEME_CHANNEL = "bt:set-theme";
+
+export interface ThemePayload {
+  mode: ThemeMode;
 }

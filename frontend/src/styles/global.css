@@ -1,0 +1,124 @@
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--guest-bg); }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      font-size: 13px;
+      color: #ddd;
+      user-select: none;
+    }
+    #host { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
+
+    /* ---- 统一滚动条：空闲时细（4px 可见），悬停加粗（8px），不改变布局宽度 ---- */
+    html { --guest-bg: #1e1e1e; --sb-thumb: rgba(170, 170, 170, 0.32); --sb-thumb-hover: rgba(200, 200, 200, 0.6); }
+    html[data-theme="light"] { --guest-bg: #ffffff; --sb-thumb: rgba(0, 0, 0, 0.2); --sb-thumb-hover: rgba(0, 0, 0, 0.42); }
+    *::-webkit-scrollbar { width: 12px; height: 12px; }
+    *::-webkit-scrollbar-track { background: transparent; }
+    *::-webkit-scrollbar-thumb {
+      background-color: var(--sb-thumb);
+      background-clip: padding-box;
+      border: 4px solid transparent;
+      border-radius: 999px;
+    }
+    *::-webkit-scrollbar-thumb:hover { background-color: var(--sb-thumb-hover); border-width: 2px; }
+    *::-webkit-scrollbar-corner { background: transparent; }
+
+    /* ---- 顶部工具栏容器（72px，与 WINDOW_TOOLBAR_HEIGHT 一致） ---- */
+    #bt-toolbar {
+      position: absolute; top: 0; left: 0; right: 0; height: 72px; z-index: 20;
+      /* 允许标签列表下拉超出 72px 工具栏高度;层级仍低于面板(30)/覆盖层(40) */
+      overflow: visible;
+      --bg: #141414; --fg: #ddd;
+      --btn-bg: #3a3a3a; --btn-fg: #ccc; --btn-hover: #454545;
+      --border: #4a4a4a; --accent: #4caf50;
+      display: flex; flex-direction: column;
+      background: var(--bg); color: var(--fg);
+      font: 13px system-ui, -apple-system, "Segoe UI", sans-serif;
+      user-select: none;
+    }
+    html[data-theme="light"] #bt-toolbar {
+      --bg: #f0f0f0; --fg: #333;
+      --btn-bg: #e6e6e6; --btn-fg: #555; --btn-hover: #ddd;
+      --border: #ccc; --accent: #2e7d32;
+    }
+
+    /* ---- 页面 webview 容器（工具栏下方） ---- */
+    #guest {
+      position: absolute; top: 72px; left: 0; width: 100%; height: calc(100% - 72px);
+      z-index: 1; background: var(--guest-bg); overflow: hidden;
+    }
+    #guest webview {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      border: 0; background: var(--guest-bg);
+    }
+
+    /* ---- 侧边面板容器 ---- */
+    #bt-panel {
+      position: absolute; top: 72px; right: 0; bottom: 0; width: 300px;
+      z-index: 30; overflow: hidden;
+      background: var(--bg); color: var(--fg);
+      border-left: 1px solid var(--border);
+      transform: translateX(100%);
+      transition: transform 120ms ease;
+      --bg: #1e1e1e; --fg: #ddd; --fg-dim: #aaa;
+      --panel-bg: #2a2a2a; --panel-hover: #333; --rec-bg: #242424;
+      --border: #444; --rec-border: #333; --muted: #888; --empty: #666;
+      --accent: #4caf50; --accent-active: #3d5a3d; --accent-blue: #3b5bdb;
+    }
+    html[data-theme="light"] #bt-panel {
+      --bg: #f5f5f5; --fg: #333; --fg-dim: #666;
+      --panel-bg: #fff; --panel-hover: #ececec; --rec-bg: #fff;
+      --border: #d0d0d0; --rec-border: #e0e0e0; --muted: #888; --empty: #999;
+      --accent: #2e7d32; --accent-active: #c8e6c9; --accent-blue: #2f52c4;
+    }
+    #bt-panel.open { transform: translateX(0); }
+
+    /* ---- 面板打开时的左侧半透明模态区：点击关闭面板（面板宽 300px，只盖左侧） ---- */
+    #bt-scrim {
+      position: absolute; top: 72px; left: 0; right: 300px; bottom: 0;
+      z-index: 25; background: rgba(0, 0, 0, 0.35);
+      display: none;
+    }
+    #bt-scrim.show { display: block; }
+    html[data-theme="light"] #bt-scrim { background: rgba(0, 0, 0, 0.18); }
+
+    /* ---- 覆盖层容器：始终叠在 webview 之上，非激活时穿透 ---- */
+    #bt-overlay {
+      position: fixed; inset: 0; z-index: 40; overflow: hidden;
+      background: transparent; pointer-events: none;
+      --pop-bg: #2a2a2a; --pop-fg: #eee; --pop-border: #4a6d5a;
+      --input-bg: #1e1e1e; --btn-bg: #3a3a3a; --btn-fg: #ccc; --btn-hover: #444;
+      --title-fg: #aaa; --shot-bg: #000;
+    }
+    html[data-theme="light"] #bt-overlay {
+      --pop-bg: #fff; --pop-fg: #333; --pop-border: #4a6d5a;
+      --input-bg: #f5f5f5; --btn-bg: #e6e6e6; --btn-fg: #555; --btn-hover: #ddd;
+      --title-fg: #888; --shot-bg: #888;
+    }
+    #bt-overlay.active { pointer-events: auto; }
+    body.annotate #bt-overlay { cursor: crosshair; }
+
+    /* ---- show_notification 的宿主提示 ---- */
+    #bt-toast {
+      position: fixed; left: 50%; top: 88px; transform: translateX(-50%);
+      z-index: 60; max-width: 70vw; padding: 10px 16px; border-radius: 8px;
+      background: #202124; color: #f1f3f4; font-size: 13px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+      opacity: 0; pointer-events: none; transition: opacity 120ms ease;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    #bt-toast.show { opacity: 1; }
+    #bt-toast[data-type="error"] { background: #b3261e; }
+    #bt-toast[data-type="warn"] { background: #8a5a00; }
+    #bt-toast[data-type="info"] { background: #174ea6; }
+
+    /* ---- 统一通知气泡（面板 / 覆盖层共用） ---- */
+    #toast {
+      position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+      padding: 8px 16px; border-radius: 6px; font: 13px system-ui, sans-serif;
+      color: #fff; pointer-events: none; opacity: 0; transition: opacity 0.25s;
+      z-index: 12000; max-width: 70%; word-break: break-all;
+    }
+    #toast.show { opacity: 1; }
+    #toast.ok { background: rgba(16, 163, 127, 0.92); }
+    #toast.bad { background: rgba(245, 158, 11, 0.92); }
+    #toast.err { background: rgba(220, 38, 38, 0.92); }

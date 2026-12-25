@@ -138,20 +138,23 @@ set BT_SHELL_TOKEN=my-secret-token
 
 ⚠ WSL 内启动 shell 时**不要**设置 `WEBKIT_DISABLE_DMABUF_RENDERER` / `WEBKIT_DISABLE_COMPOSITING_MODE`——它们会破坏透明合成（覆盖层渲染成黑块/透出桌面），详见 [docs/linux-support.md](./docs/linux-support.md)。
 
-## 架构（V5）
+## 架构（2.0 Electron 单引擎）
 
 ```
 opencode（Bun）
   └─ spawn("bt-shell", [--port ...]) → HTTP 127.0.0.1:PORT
-       └─ Rust Shell（Tauri 2 单窗口 + 多 Webview）
-            ├─ toolbar Webview（顶部：标签行 + 导航行 + 批注/截图/下载/面板/窗口按钮）
-            ├─ page-1..page-N Webview（真多标签，每标签独立 webview，渲染目标网页）
-            ├─ overlay Webview（透明覆盖层，批注高亮/截图选区/通知）
-            ├─ panel Webview（右侧覆盖式浮层，AI 功能区 + 配置区）
-            └─ newtab（内部新标签页，跟随主题）
+       └─ Electron 主进程（单 BrowserWindow；Transport + CDP Driver + Ops）
+            └─ 宿主页 bt-ui://app（React 19 + Vite + TS）
+                 ├─ #bt-toolbar（标签条 / 地址栏 / 批注 / 截图 / 下载 / 面板 / 自绘窗口按钮）
+                 ├─ #guest（preload 管理多个 <webview> 标签页）
+                 ├─ #bt-overlay（透明覆盖层：批注高亮 / 截图选区 / 预览）
+                 ├─ #bt-panel（右侧侧边面板：记录 / 下载 / 配置）
+                 └─ #bt-toast / #toast / #bt-scrim
 ```
 
-- 浏览器渲染引擎（WebView2 / WebKitGTK / WKWebView，随平台）直接绘制到插件窗口
+- 渲染层：**React 19 + Vite + TypeScript**（`frontend/` 为唯一 UI 源）。入口 `frontend/index.html` → `frontend/src/main.tsx` / `App.tsx`；组件在 `frontend/src/components/`（`Toolbar` / `TabStrip` / `AddressBar` / `ActionsBar` / `Panel` / `RecordList` / `DownloadList` / `DevicePanel` / `Overlay` / `Toast` / `Scrim`），状态 hooks 在 `frontend/src/hooks/`，`window.bt` 封装在 `frontend/src/api/bt.ts`，样式在 `frontend/src/styles/`（CSS 变量明暗主题）
+- 构建：`npm --prefix frontend run build`（根 `npm run build:frontend` 含安装）→ `frontend/dist/{index.html,assets/*}`；`electron/ui/protocol.ts` 经 `bt-ui://app` 提供（`/` → `index.html`，`/assets/*` 按扩展名白名单 + containment 校验）；`electron/ui/` 不保留静态 HTML
+- 浏览器渲染引擎（Electron 内置 Chromium）直接绘制到插件窗口
 - 页面零注入残留脚本，弹框类元素可正常批注
 - 所有工具调用通过 `POST http://127.0.0.1:PORT/api/{command}` 通信，并统一带鉴权头 `x-bt-token`（**除面板 origin 白名单外拒绝任何带 `Origin` 的请求**；面板 origin 走最小 CORS 预检，见上。鉴权豁免只有**两个精确路径**：页面事件桥 `/api/page-event` 与 console 回传 `/api/console-log`，均只写缓冲、无敏感回读）
 - 除 spawn 本地 shell 外，也可用 `BT_SHELL_URL` / `BT_SHELL_PORT` **附着到已运行的 shell**（不 spawn，适用于 shell 跑在 WSL/Linux、插件跑在 Windows；**必须同时设置 `BT_SHELL_TOKEN`**，外部 shell 用同一令牌启动）
@@ -520,15 +523,18 @@ npm publish
 
 ```bash
 npm install
-# 1) 前端产物（frontend/dist；tauri.conf.json 的 build.frontendDist 指向它，Rust 编译期嵌入）
-npm run build:frontend        # 等价：cd frontend && npm install && npm run build
-# 2) Rust 外壳（开发构建；发布用 cargo build --release）
-cd rust && cargo build
+# 1) 前端（React 19 + Vite）→ frontend/dist/{index.html,assets/*}
+npm --prefix frontend install
+npm --prefix frontend run build     # 或根目录 npm run build:frontend（含安装）
+# 2) Electron 宿主（main.cjs + preload-panel.cjs）→ electron/dist
+node electron/build.mjs
 # 3) 插件 TS → dist/
-cd .. && npm run build
+npm run build
+# 4) 打包便携 zip（electron build → frontend build → electron-builder）
+npm run package
 ```
 
-> **Windows 构建前置**：Tauri 的 Windows 资源需要 `rust/icons/icon.ico`（Tauri 默认图标路径）。该目录被 `.gitignore` 忽略、仓库不含图标源文件，需自行准备 `rust/icons/icon.ico`（可另放 `icon.png`）。Linux 构建不需要该图标。
+> 渲染层唯一源是 `frontend/`：`index.html` + `src/{main.tsx,App.tsx,components,hooks,api,lib,styles}`；旧 `electron/ui/static/panel.html` 与 `frontend/src/*.html` 三页已移除。
 
 ## 日志
 

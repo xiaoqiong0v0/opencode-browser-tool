@@ -11,11 +11,14 @@ import {
   NOTICE_CHANNEL,
   PANEL_CHANGED_CHANNEL,
   TAB_HOST_CHANNELS,
+  THEME_CHANNEL,
   type NoticePayload,
   type PanelChangedPayload,
   type TabHostCreateRequest,
   type TabHostTabRequest,
+  type ThemePayload,
 } from "../shared/ipc.js";
+import { normalizeThemeMode, type ThemeMode } from "../shared/theme.js";
 import { PAGE_PARTITION } from "../shared/types.js";
 import { FRAME_MODE } from "../shared/frame-mode.js";
 import { recordsSignature } from "../shared/records-signature.js";
@@ -34,6 +37,29 @@ applyFrameMode();
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", applyFrameMode, { once: true });
 }
+
+/** 与 frontend/src/lib/theme.ts 共用的持久化键（宿主页同源 localStorage）。 */
+const THEME_STORAGE_KEY = "bt-theme";
+
+/** 读取宿主页持久化的主题模式；读不到时回退 auto。 */
+function readStoredThemeMode(): ThemeMode {
+  try {
+    return normalizeThemeMode(window.localStorage.getItem(THEME_STORAGE_KEY));
+  } catch {
+    return "auto";
+  }
+}
+
+/** 通知主进程当前主题模式（auto 由主进程按 nativeTheme.shouldUseDarkColors 解析实际值）。 */
+function notifyThemeMode(mode: unknown): void {
+  const payload: ThemePayload = { mode: normalizeThemeMode(mode) };
+  void ipcRenderer.invoke(THEME_CHANNEL, payload).catch((error) => {
+    console.warn("[bt] theme update failed:", error);
+  });
+}
+
+// 启动即上报已保存主题，主进程据此设置窗口与存量/新建 guest 的背景色。
+notifyThemeMode(readStoredThemeMode());
 /**
  * 保底轮询只用于 tab / 下载这两个没有主进程推送的视图，且仅在存在订阅者时启动。
  * 面板/记录状态由主进程 `PANEL_CHANGED_CHANNEL` 事件驱动，不再定时轮询。
@@ -49,18 +75,42 @@ function hostContainer(): HTMLElement | null {
   return document.getElementById(PAGE_HOST_ID);
 }
 
-/** 在 DOM 就绪前先排队，避免主进程早到的指令丢失。 */
+let hostObserver: MutationObserver | null = null;
+let hostReadyTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 在宿主 DOM 就绪（React 已挂载 #guest）前先排队，避免主进程早到的指令丢失。 */
 function whenHostReady(action: () => void): void {
   if (hostReady) {
     action();
     return;
   }
   queued.push(action);
+  tryMarkHostReady();
+  observeHostDom();
+}
+
+/** 监听 React 挂载：等到 #guest 出现再确认宿主就绪。 */
+function observeHostDom(): void {
+  if (hostReady || hostObserver) return;
+  const target = document.documentElement ?? document;
+  hostObserver = new MutationObserver(() => tryMarkHostReady());
+  hostObserver.observe(target, { childList: true, subtree: true });
+}
+
+function tryMarkHostReady(): void {
+  if (hostReady || !hostContainer()) return;
+  markHostReady();
 }
 
 function markHostReady(): void {
   if (hostReady) return;
   hostReady = true;
+  hostObserver?.disconnect();
+  hostObserver = null;
+  if (hostReadyTimer) {
+    clearTimeout(hostReadyTimer);
+    hostReadyTimer = null;
+  }
   while (queued.length > 0) {
     const action = queued.shift();
     try {
@@ -70,13 +120,10 @@ function markHostReady(): void {
     }
   }
   // 仅做一次初始状态读取（同步面板显隐）；此后由主进程推送事件触发。
+  bindPanelScrim();
+  syncPanelDom(panelOpenState);
+  applyOverlayDom();
   void refreshPanelState();
-}
-
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", markHostReady, { once: true });
-} else {
-  markHostReady();
 }
 
 /**
@@ -204,8 +251,8 @@ let panelFetchQueued = false;
 let lastRecordsSignature = "";
 let lastModesSignature = "";
 let lastTabsSignature = "";
-let lastPanelOpen: boolean | null = null;
 let panelOpenState = false;
+let overlayMode: "none" | "annotate" | "shot" = "none";
 const lastDownloadStates = new Map<string, string>();
 /** 首轮轮询只记录已有下载状态,不广播(历史完成项不是「新变化」) */
 let downloadsPrimed = false;
@@ -245,7 +292,7 @@ async function request(path: string, body?: unknown): Promise<unknown> {
 }
 
 /**
- * 统一事件契约：订阅者收到的永远是 `{ payload }`（与 `frontend/src/bt-api.ts`
+ * 统一事件契约：订阅者收到的永远是 `{ payload }`（与 `frontend/src/api/bt.ts`
  * 的 `btListen` 声明、前端面板/工具栏/覆盖层的监听签名一致）。
  *
  * 这里必须包装：若直接把原始 payload 交给 handler，所有 `e.payload` 都会是
@@ -409,12 +456,33 @@ async function pollDownloads(): Promise<void> {
 
 function syncPanelDom(open: boolean): void {
   panelOpenState = open;
-  if (lastPanelOpen === open) return;
-  lastPanelOpen = open;
   const panel = document.getElementById("bt-panel");
   if (!panel) return;
   panel.classList.toggle("open", open);
   panel.setAttribute("aria-hidden", open ? "false" : "true");
+  // 面板打开时显示左侧半透明模态区；点击它关闭面板（与 1.x 面板遮罩行为一致）。
+  const scrim = document.getElementById("bt-scrim");
+  if (scrim) {
+    scrim.classList.toggle("show", open);
+    scrim.setAttribute("aria-hidden", open ? "false" : "true");
+  }
+}
+
+/** 绑定面板左侧模态区点击 → 关闭面板（只做一次；文档级委托，兼容 React 挂载时机）。 */
+let scrimDelegationInstalled = false;
+function bindPanelScrim(): void {
+  if (scrimDelegationInstalled) return;
+  scrimDelegationInstalled = true;
+  document.addEventListener("click", (event) => {
+    const target = event.target as Element | null;
+    if (!target || typeof target.closest !== "function" || !target.closest("#bt-scrim")) return;
+    event.stopPropagation();
+    void invoke("toolbar_close_panel")
+      .catch(() => {
+        // 关闭失败时保持当前状态，等主进程推送纠正。
+      })
+      .finally(() => syncPanelDom(false));
+  });
 }
 
 async function fallbackTick(): Promise<void> {
@@ -498,6 +566,7 @@ async function invoke<T>(command: string, args: Record<string, unknown> = {}): P
       dispatch("downloads-view-requested", {});
       return true as unknown as T;
     case "panel_set_theme":
+      notifyThemeMode(args.theme);
       dispatch("theme-changed", args.theme);
       return true as unknown as T;
     case "panel_open_download_dir": {
@@ -556,8 +625,8 @@ async function emit(event: string, payload?: unknown): Promise<void> {
 }
 
 /* ------------------------------------------------------------------ */
-/* 宿主覆盖层集成：渲染由 frontend/src/overlay.ts 负责；这里做坐标换算、   */
-/* HTTP 转发与 bt.listen 事件桥（覆盖层 DOM 在主文档，非激活穿透）。        */
+/* 宿主覆盖层集成：渲染由 frontend/src/components/Overlay.tsx 负责；这里做 */
+/* 坐标换算、HTTP 转发与 bt.listen 事件桥（覆盖层 DOM 在主文档，非激活穿透）。 */
 /* ------------------------------------------------------------------ */
 
 let annotateActive = false;
@@ -581,10 +650,14 @@ function guestBounds(): { left: number; top: number; right: number; bottom: numb
   return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
 }
 
-function setOverlayActive(active: boolean): void {
+/** 把当前覆盖层模式同步到 DOM（active 类 / aria-hidden / data-mode）；DOM 缺失时等宿主就绪再补。 */
+function applyOverlayDom(): void {
   const node = document.getElementById("bt-overlay");
-  node?.classList.toggle("active", active);
-  node?.setAttribute("aria-hidden", active ? "false" : "true");
+  if (!node) return;
+  const active = overlayMode !== "none";
+  node.classList.toggle("active", active);
+  node.setAttribute("aria-hidden", active ? "false" : "true");
+  node.setAttribute("data-mode", overlayMode);
 }
 
 function toDataUrl(base64: string): string {
@@ -695,9 +768,9 @@ function installOverlayAnnotate(): void {
       dispatch("overlay-shot-preview-hide", null);
     }
     // 先让覆盖层切模式，再切 active（避免等待 active 的外部逻辑抢跑到旧模式）。
+    overlayMode = mode;
     dispatch("overlay-mode", mode);
-    setOverlayActive(mode !== "none");
-    document.getElementById("bt-overlay")?.setAttribute("data-mode", mode);
+    applyOverlayDom();
   });
 
   // 批注/截图模式下 Escape 由宿主兜底退出（覆盖层右键走 overlay-input/right）。
@@ -727,3 +800,25 @@ contextBridge.exposeInMainWorld("bt", {
 });
 
 installOverlayAnnotate();
+
+/** 启动宿主就绪等待：与旧版不同，宿主 DOM 由 React 异步挂载，#guest 出现才算就绪。 */
+function startHostLifecycle(): void {
+  if (hostContainer()) {
+    markHostReady();
+    return;
+  }
+  observeHostDom();
+  if (document.readyState === "loading") {
+    document.addEventListener(
+      "DOMContentLoaded",
+      () => {
+        tryMarkHostReady();
+        observeHostDom();
+      },
+      { once: true },
+    );
+  }
+  // 兜底：即使 MutationObserver 漏事件，也再检查一次(仍缺 #guest 则等后续 whenHostReady 触发)。
+  hostReadyTimer = setTimeout(() => tryMarkHostReady(), 1000);
+}
+startHostLifecycle();

@@ -17,6 +17,7 @@ import type {
   TargetDriver,
 } from "../shared/types.js";
 import { PAGE_PARTITION } from "../shared/types.js";
+import { themeBackground, type ResolvedTheme, type ThemeSource } from "../shared/theme.js";
 import { TAB_HOST_CHANNELS, type TabHostCreateRequest } from "../shared/ipc.js";
 import { CommandBus } from "./cdp.js";
 import { createElectronDownloads } from "./downloads.js";
@@ -31,6 +32,26 @@ const HOST_READY_TIMEOUT_MS = 15_000;
 const TAB_ATTACH_TIMEOUT_MS = 15_000;
 const GUEST_RESOLVE_TIMEOUT_MS = 5_000;
 const GUEST_LOAD_TIMEOUT_MS = 15_000;
+
+/** 未注入主题源时的回退：保持浅色背景（与旧行为一致）。 */
+const LIGHT_THEME_SOURCE: ThemeSource = {
+  current: () => "light",
+  subscribe: () => () => {},
+};
+
+/** 仅空白文档按主题注入底色：不干扰真实页面自身背景。 */
+function isBlankDocument(url: string): boolean {
+  return (
+    url === "" ||
+    url === "about:blank" ||
+    url.startsWith("about:blank#") ||
+    url.startsWith("about:blank?")
+  );
+}
+
+function blankBackgroundCss(color: string): string {
+  return `html, body { background-color: ${color} !important; }`;
+}
 
 interface TabEntry {
   id: number;
@@ -194,6 +215,8 @@ interface TabbedDriverOptions {
   /** 默认下载目录（<sessionDataDir>/downloads）。 */
   defaultDirectory: string;
   initialUrl?: string;
+  /** 主题源：新 guest attach 与主题切换时据此同步 guest 背景色。 */
+  theme?: ThemeSource;
 }
 
 /** 等待宿主页首次加载完成，确保 preload 已装好 IPC 监听。 */
@@ -294,6 +317,10 @@ class TabbedDriver implements Driver, TabDriver {
   /** 首个 `did-finish-load` 可能早于条目入表；先缓存 URL，入表后补发。 */
   private readonly pendingLoads = new Map<number, string>();
   private readonly host: TabHostBridge;
+  private readonly theme: ThemeSource;
+  private readonly unsubscribeTheme: () => void;
+  private readonly blankCssSeq = new WeakMap<WebContents, number>();
+  private readonly blankCssKeys = new WeakMap<WebContents, string>();
   private active = -1;
   private nextId = 0;
   private closed = false;
@@ -303,12 +330,17 @@ class TabbedDriver implements Driver, TabDriver {
     private readonly logger: LoggerLike,
     options: TabbedDriverOptions,
   ) {
+    this.theme = options.theme ?? LIGHT_THEME_SOURCE;
     this.host = new TabHostBridge(win.webContents, TAB_ATTACH_TIMEOUT_MS, (guest, tabId) => {
+      // guest 刚 attach 就按当前主题设置底色，避免 about:blank / 首帧空白露白。
+      this.bindGuestTheme(guest);
+      this.applyGuestBackground(guest, this.theme.current());
       // 必须在 did-attach-webview 时立即挂监听：新建标签的首个 did-finish-load
       // 往往早于 waitForGuestLoad 返回，晚挂会丢掉首次注入触发。
       this.bindWindowOpen(guest);
       this.bindPageLoad(tabId, guest);
     });
+    this.unsubscribeTheme = this.theme.subscribe((theme) => this.applyThemeToAll(theme));
     this.downloads = createElectronDownloads(session.fromPartition(PAGE_PARTITION), options.defaultDirectory, logger);
     this.window = new ElectronWindow({
       win,
@@ -425,6 +457,7 @@ class TabbedDriver implements Driver, TabDriver {
     this.closeHandlers.clear();
     this.pendingLoads.clear();
     this.pages.dispose();
+    this.unsubscribeTheme();
     this.host.dispose();
   }
 
@@ -470,6 +503,8 @@ class TabbedDriver implements Driver, TabDriver {
       };
       entry.unsubscribe = events.subscribe((event) => this.events.emit(event));
       this.entries.push(entry);
+      // attach 到入表之间可能发生主题切换：入表后再按当前主题同步一次。
+      this.applyGuestBackground(entry.contents, this.theme.current());
       // did-attach 时已挂监听；若首个加载事件早于入表，这里补发一次。
       const pending = this.pendingLoads.get(tabId);
       if (pending) {
@@ -511,6 +546,72 @@ class TabbedDriver implements Driver, TabDriver {
       next.contents.focus();
     } catch {
       // 窗口尚未就绪时忽略。
+    }
+  }
+
+  /**
+   * 按主题设置单个 guest 的页面底色。
+   *
+   * Electron 45 的 WebContents 没有 setBackgroundColor（只有 View/BrowserWindow 有）：
+   * 若运行时提供则直接调用；当前兜底为「guest 保持透明 + 宿主 #guest CSS 主题变量」
+   * 覆盖加载前空白，并仅对 about:blank 文档插入/替换底色样式（不干扰真实页面）。
+   */
+  private applyGuestBackground(contents: WebContents, theme: ResolvedTheme): void {
+    if (contents.isDestroyed()) return;
+    const color = themeBackground(theme);
+    const legacy = contents as unknown as { setBackgroundColor?: (value: string) => void };
+    if (typeof legacy.setBackgroundColor === "function") {
+      try {
+        legacy.setBackgroundColor(color);
+      } catch (error) {
+        this.logger.warn("set guest background color failed", error);
+      }
+    }
+    void this.syncBlankBackground(contents, color);
+  }
+
+  /** 只对 about:blank 文档同步底色样式；主题快速切换时用序号丢弃过期结果。 */
+  private async syncBlankBackground(contents: WebContents, color: string): Promise<void> {
+    const seq = (this.blankCssSeq.get(contents) ?? 0) + 1;
+    this.blankCssSeq.set(contents, seq);
+    const previous = this.blankCssKeys.get(contents);
+    if (previous) {
+      this.blankCssKeys.delete(contents);
+      try {
+        await contents.removeInsertedCSS(previous);
+      } catch {
+        // 旧文档已卸载时移除失败可忽略。
+      }
+    }
+    if (contents.isDestroyed() || this.blankCssSeq.get(contents) !== seq) return;
+    if (!isBlankDocument(contents.getURL())) return;
+    try {
+      const key = await contents.insertCSS(blankBackgroundCss(color));
+      if (contents.isDestroyed() || this.blankCssSeq.get(contents) !== seq) {
+        try {
+          await contents.removeInsertedCSS(key);
+        } catch {
+          // 已销毁时忽略。
+        }
+        return;
+      }
+      this.blankCssKeys.set(contents, key);
+    } catch (error) {
+      this.logger.warn("set blank guest background failed", error);
+    }
+  }
+
+  /** 宿主页在 guest 文档就绪时按当前主题重新同步（导航到 about:blank 也生效）。 */
+  private bindGuestTheme(guest: WebContents): void {
+    guest.on("dom-ready", () => {
+      this.applyGuestBackground(guest, this.theme.current());
+    });
+  }
+
+  /** 主题切换时同步全部存量标签。 */
+  private applyThemeToAll(theme: ResolvedTheme): void {
+    for (const entry of this.entries) {
+      this.applyGuestBackground(entry.contents, theme);
     }
   }
 
@@ -609,6 +710,7 @@ export async function createElectronDriver(
   await waitForHostLoad(win, HOST_READY_TIMEOUT_MS);
   const driver = new TabbedDriver(win, logger, options);
   await driver.initialize(options.initialUrl);
+
   logger.info("driver attached to tab 0");
   return driver;
 }

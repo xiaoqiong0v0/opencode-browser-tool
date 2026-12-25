@@ -64,7 +64,7 @@
 │ Chromium（Electron 内置）                                         │
 └──────────────────────────────────────────────────────────────────┘
 
-⑤ UI 层（页面 / 覆盖层 / 面板 + frontend/）
+⑤ UI 层（React 19 + Vite 宿主页：页面 / 覆盖层 / 面板）
        └── 只经 ② 暴露的 /api/panel/*、/api/overlay/* 与窗口壳 IPC 交互
 ```
 
@@ -241,11 +241,14 @@ interface InputDriver {
 - 页面不注入常驻脚本；导航/标题/加载/console/network 事件由 Electron/CDP 事件产生。
 - Driver 的公开接口与 Electron 版本解耦；升级 Electron 只改 Driver 实现。
 
-### 3.5 ⑤ UI 层（Electron 三视图 + `frontend/`）
+### 3.5 ⑤ UI 层（Electron 单宿主页 + `frontend/`）
 
 | 项 | 内容 |
 | --- | --- |
-| 职责 | 页面视图、透明覆盖层、面板三块 WebContents 的渲染与本地交互；窗口壳（最小化/关闭/拖拽）；调用 Transport 的视图 API 获取状态和提交动作 |
+| 职责 | 单 BrowserWindow 宿主页（`bt-ui://app`）内渲染工具栏 / 页面容器 / 覆盖层 / 面板；窗口壳（最小化/关闭/拖拽）；调用 Transport 的视图 API 获取状态和提交动作 |
+| 渲染层 | **React 19 + Vite + TypeScript**（`frontend/` 唯一 UI 源）：入口 `frontend/index.html` + `frontend/src/main.tsx`；组件在 `frontend/src/components/`（`Toolbar`/`TabStrip`/`AddressBar`/`ActionsBar`/`Panel`/`RecordList`/`DownloadList`/`DevicePanel`/`Overlay`/`Toast`/`Scrim`），状态 hooks 在 `frontend/src/hooks/`，`window.bt` 封装在 `frontend/src/api/bt.ts`，样式在 `frontend/src/styles/` |
+| 构建 | `npm --prefix frontend run build`（Vite）→ `frontend/dist/`（`index.html` + `assets/*`）；`npm run build:frontend` 含安装依赖；`electron/ui/protocol.ts` 经 `bt-ui://app` 提供（`/` → `index.html`，`/assets/*` 按扩展名白名单 + containment 校验） |
+| preload | `electron/ui/preload-panel.ts` 暴露 `window.bt`（契约不变），并负责 `<webview>` 的创建/切换/关闭与覆盖层/面板 DOM 类的同步；React 只渲染 `#guest` 容器 |
 | 不做 | 不出现 CDP 符号；不读文件系统；不 spawn 进程；不实现命令语义；不直接 import Ops/Driver/Tool |
 | 输入 | 用户点击/输入/鼠标事件；Transport 推送的视图状态 |
 | 输出 | 视图 API 请求；窗口壳 IPC；本地渲染状态 |
@@ -271,7 +274,7 @@ interface OverlayBridge {
 - 覆盖层透明、无边框；普通模式鼠标穿透，批注模式拦截鼠标；模式切换由 UI 本地状态驱动，结果经视图 API 提交。
 - 面板与覆盖层只通过 Transport 的 `/api/panel/*`、`/api/overlay/*` 读写业务状态；窗口壳 IPC 只做窗口控制，不承载命令语义。
 - UI 可以缓存展示状态，但不得成为业务真源；刷新/重连后以 Transport 返回为准。
-- 前端构建产物只来自 `frontend/`；不在运行时拼 HTML 或注入远程脚本。
+- 前端构建产物只来自 `frontend/`（Vite 构建）；不在运行时拼 HTML 或注入远程脚本；`electron/ui/` 不放静态 HTML。
 
 ## 4. 依赖规则与自动检查
 

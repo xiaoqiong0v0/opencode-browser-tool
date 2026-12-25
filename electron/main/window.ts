@@ -8,6 +8,8 @@ import { PAGE_PARTITION } from "../shared/types.js";
 export interface HostWindowOptions {
   preloadPath: string;
   title: string;
+  /** 窗口底色（按当前主题解析）；避免启动/调整尺寸时露白。 */
+  backgroundColor: string;
 }
 
 /** 窗口图标：优先 electron/dist（随 asar 打包），打包后回退 resources/icon.png，dev 回退仓库 build/。 */
@@ -38,7 +40,7 @@ export function createHostWindow(options: HostWindowOptions): BrowserWindow {
     // Linux 用系统原生边框（GTK 下无边框缺阴影、部分 WM 拖不动/不能缩放）。判定见 shared/frame-mode.ts。
     frame: !CUSTOM_FRAME,
     ...(icon ? { icon } : {}),
-    backgroundColor: "#ffffff",
+    backgroundColor: options.backgroundColor,
     webPreferences: {
       preload: options.preloadPath,
       contextIsolation: true,

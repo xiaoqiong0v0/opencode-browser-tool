@@ -19,6 +19,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { inflateSync } from "node:zlib";
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -62,6 +63,77 @@ async function post(baseUrl, token, path, body) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** 解码 8-bit RGB/RGBA 非隔行 PNG，返回中心像素（含 alpha）。 */
+function centerPixelFromPng(base64) {
+  const buffer = Buffer.from(base64, "base64");
+  if (buffer.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") throw new Error("not a PNG");
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  const idat = [];
+  while (offset + 8 <= buffer.length) {
+    const length = buffer.readUInt32BE(offset);
+    const type = buffer.toString("ascii", offset + 4, offset + 8);
+    const data = buffer.subarray(offset + 8, offset + 8 + length);
+    offset += 12 + length;
+    if (type === "IHDR") {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8];
+      colorType = data[9];
+    } else if (type === "IDAT") {
+      idat.push(data);
+    } else if (type === "IEND") {
+      break;
+    }
+  }
+  if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6)) {
+    throw new Error(`unsupported PNG format: bitDepth=${bitDepth} colorType=${colorType}`);
+  }
+  const channels = colorType === 6 ? 4 : 3;
+  const stride = width * channels;
+  const raw = inflateSync(Buffer.concat(idat));
+  const pixels = Buffer.alloc(height * stride);
+  let pos = 0;
+  for (let y = 0; y < height; y += 1) {
+    const filter = raw[pos++];
+    const rowStart = y * stride;
+    const prevStart = rowStart - stride;
+    for (let x = 0; x < stride; x += 1) {
+      const value = raw[pos++];
+      const left = x >= channels ? pixels[rowStart + x - channels] : 0;
+      const up = y > 0 ? pixels[prevStart + x] : 0;
+      const upLeft = y > 0 && x >= channels ? pixels[prevStart + x - channels] : 0;
+      let out;
+      if (filter === 0) out = value;
+      else if (filter === 1) out = value + left;
+      else if (filter === 2) out = value + up;
+      else if (filter === 3) out = value + ((left + up) >> 1);
+      else if (filter === 4) {
+        const p = left + up - upLeft;
+        const pa = Math.abs(p - left);
+        const pb = Math.abs(p - up);
+        const pc = Math.abs(p - upLeft);
+        out = value + (pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft);
+      } else {
+        throw new Error(`unsupported PNG filter: ${filter}`);
+      }
+      pixels[rowStart + x] = out & 0xff;
+    }
+  }
+  const idx = (height >> 1) * stride + (width >> 1) * channels;
+  return {
+    r: pixels[idx],
+    g: pixels[idx + 1],
+    b: pixels[idx + 2],
+    a: channels === 4 ? pixels[idx + 3] : 255,
+    width,
+    height,
+  };
 }
 
 async function waitFor(fn, timeoutMs, label) {
@@ -791,6 +863,77 @@ async function main() {
       (await hostUi.evaluate("document.getElementById('tab-expand').hidden")) === true,
       "expand arrow is hidden when tabs do not overflow",
     );
+
+    // ---- about:blank guest 底色跟随主题：深色新建不露白；浅色切回白 ----
+    async function switchThemeViaPanel(value) {
+      await hostUi.evaluate(`(() => {
+        const select = document.getElementById('theme-select');
+        select.value = ${JSON.stringify(value)};
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      })()`);
+      await hostUi.waitFor(
+        `document.documentElement.dataset.theme === ${JSON.stringify(value)}`,
+        `theme switches to ${value} for blank tab`,
+      );
+    }
+    await switchThemeViaPanel("dark");
+    const darkHostBg = await hostUi.evaluate(
+      "getComputedStyle(document.getElementById('guest')).backgroundColor",
+    );
+    check(darkHostBg === "rgb(30, 30, 30)", `dark theme sets #guest background: ${darkHostBg}`);
+    const blankBefore = (await api("/api/tabs", {})).tabs.length;
+    await api("/api/tabs/new", { url: "about:blank" });
+    await waitFor(
+      async () => (await api("/api/tabs", {})).tabs.length > blankBefore,
+      10_000,
+      "about:blank tab opened",
+    );
+    await waitFor(
+      async () => {
+        const active = (await api("/api/tabs", {})).tabs.find((tab) => tab.active === true);
+        return active && active.url === "about:blank" ? active : null;
+      },
+      10_000,
+      "about:blank tab is active",
+    );
+    const darkBlankPixel = await waitFor(
+      async () => {
+        const shot = await api("/api/screenshot", {});
+        const pixel = centerPixelFromPng(shot.base64);
+        return pixel.a === 255 && pixel.r >= 20 && pixel.r <= 48 && pixel.g >= 20 && pixel.g <= 48 && pixel.b >= 20 && pixel.b <= 48
+          ? pixel
+          : null;
+      },
+      10_000,
+      "about:blank center pixel is #1e1e1e in dark theme",
+    );
+    check(
+      darkBlankPixel.a === 255 &&
+        darkBlankPixel.r >= 20 && darkBlankPixel.r <= 48 &&
+        darkBlankPixel.g >= 20 && darkBlankPixel.g <= 48 &&
+        darkBlankPixel.b >= 20 && darkBlankPixel.b <= 48,
+      `dark about:blank center pixel is #1e1e1e: rgba(${darkBlankPixel.r},${darkBlankPixel.g},${darkBlankPixel.b},${darkBlankPixel.a})`,
+    );
+
+    await switchThemeViaPanel("light");
+    const lightBlankPixel = await waitFor(
+      async () => {
+        const shot = await api("/api/screenshot", {});
+        const pixel = centerPixelFromPng(shot.base64);
+        return pixel.r >= 240 && pixel.g >= 240 && pixel.b >= 240 ? pixel : null;
+      },
+      10_000,
+      "about:blank center pixel returns white in light theme",
+    );
+    check(
+      lightBlankPixel.r >= 245 && lightBlankPixel.g >= 245 && lightBlankPixel.b >= 245,
+      `light about:blank center pixel is white: rgba(${lightBlankPixel.r},${lightBlankPixel.g},${lightBlankPixel.b},${lightBlankPixel.a})`,
+    );
+    const lightHostBg = await hostUi.evaluate(
+      "getComputedStyle(document.getElementById('guest')).backgroundColor",
+    );
+    check(lightHostBg === "rgb(255, 255, 255)", `light theme sets #guest background: ${lightHostBg}`);
 
     const forbidden = /Unable to load preload script|ERR_FILE_NOT_FOUND|Failed to load URL bt-ui/i;
     check(!forbidden.test(stderr), `stderr has no preload/bt-ui load errors${forbidden.test(stderr) ? `: ${stderr}` : ""}`);

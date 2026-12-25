@@ -141,7 +141,7 @@ const SYMBOL_RULES = [
   },
   {
     id: "R8",
-    layers: ["ops", "driver"],
+    layers: ["ops", "driver", "ui"],
     extensions: [".ts", ".tsx", ".js", ".mjs", ".html"],
     pattern: /sendBeacon|__btPage|addScriptToEvaluateOnNewDocument|executeJavaScript\(/,
   },
@@ -160,11 +160,19 @@ function isLegacy(file, layers, root) {
 
 function scanSymbols(files, layers, root, violations) {
   let legacySkipped = 0;
+  const legacyFiles = new Set();
   for (const rule of SYMBOL_RULES) {
     for (const file of files) {
       const layer = layerOf(file, layers, root);
       if (!layer || !rule.layers.includes(layer)) continue;
       if (!rule.extensions.some((ext) => file.endsWith(ext))) continue;
+      if (isLegacy(file, layers, root)) {
+        if (!legacyFiles.has(file)) {
+          legacyFiles.add(file);
+          legacySkipped += 1;
+        }
+        continue;
+      }
       const source = readFileSync(file, "utf8");
       const lines = source.split(/\r?\n/);
       for (let index = 0; index < lines.length; index += 1) {
@@ -179,24 +187,6 @@ function scanSymbols(files, layers, root, violations) {
       }
     }
   }
-  // R8 额外扫描 frontend/src（不在五层内，但契约要求）。
-  const frontendRoot = join(root, "frontend", "src");
-  for (const file of walkFiles(frontendRoot)) {
-    if (![".ts", ".tsx", ".js", ".mjs", ".html"].some((ext) => file.endsWith(ext))) continue;
-    if (isLegacy(file, layers, root)) { legacySkipped += 1; continue; }
-    const source = readFileSync(file, "utf8");
-    const lines = source.split(/\r?\n/);
-    for (let index = 0; index < lines.length; index += 1) {
-      if (/sendBeacon|__btPage|addScriptToEvaluateOnNewDocument|executeJavaScript\(/.test(lines[index])) {
-        violations.push({
-          rule: "R8",
-          file: relative(root, file).replace(/\\/g, "/"),
-          line: index + 1,
-          text: lines[index].trim(),
-        });
-      }
-    }
-  }
   return legacySkipped;
 }
 
@@ -208,7 +198,11 @@ function scanSymbols(files, layers, root, violations) {
  */
 export function checkLayering(root, layers) {
   const violations = [];
-  const files = [...walkFiles(join(root, "src")), ...walkFiles(join(root, "electron"))];
+  const files = [
+    ...walkFiles(join(root, "src")),
+    ...walkFiles(join(root, "electron")),
+    ...walkFiles(join(root, "frontend", "src")),
+  ];
   // R1 同时覆盖 TS/TSX 与 JS 变体，避免用非 .ts 后缀绕过依赖方向检查。
   const scriptFiles = files.filter((file) => [".ts", ".tsx", ".js", ".mjs", ".jsx", ".cjs"].some((ext) => file.endsWith(ext)));
   const layerFiles = scriptFiles.filter((file) => layerOf(file, layers, root));

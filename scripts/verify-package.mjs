@@ -72,12 +72,23 @@ async function main() {
     const extracted = await extractArtifact(artifact, dest);
     const failures = [];
     const appAsar = join(extracted.appRoot, "resources", "app.asar");
-    const frontendIndex = join(extracted.appRoot, "resources", "frontend", "dist", "index.html");
-    const frontendBundle = join(extracted.appRoot, "resources", "frontend", "dist", "index.js");
+    const frontendDist = join(extracted.appRoot, "resources", "frontend", "dist");
+    const frontendIndex = join(frontendDist, "index.html");
     if (!existsSync(extracted.executable)) failures.push("可执行文件缺失");
     if (!existsSync(appAsar)) failures.push("resources/app.asar 缺失（asar 未生效）");
-    if (!existsSync(frontendIndex)) failures.push("resources/frontend/dist/index.html 缺失");
-    if (!existsSync(frontendBundle)) failures.push("resources/frontend/dist/index.js 缺失");
+    if (!existsSync(frontendIndex)) {
+      failures.push("resources/frontend/dist/index.html 缺失");
+    } else {
+      const html = readFileSync(frontendIndex, "utf8");
+      const scriptMatch = html.match(/<script[^>]+src=["']([^"']+)["']/i);
+      const scriptRel = scriptMatch ? scriptMatch[1].replace(/^\.?\//, "") : "";
+      const bundlePath = scriptRel ? join(frontendDist, scriptRel) : "";
+      if (!scriptRel || !bundlePath.startsWith(frontendDist)) {
+        failures.push("resources/frontend/dist/index.html 未引用有效的入口脚本");
+      } else if (!existsSync(bundlePath) || statSync(bundlePath).size < 1000) {
+        failures.push(`resources/frontend/dist/${scriptRel} 缺失或过小`);
+      }
+    }
     const artifactSize = statSync(artifact).size;
     if (artifactSize < 50 * 1024 * 1024) failures.push(`产物过小（${mib(artifactSize)} MiB）`);
     if (existsSync(appAsar) && statSync(appAsar).size < 100 * 1024) failures.push("app.asar 过小，疑似未打进 main/preload");

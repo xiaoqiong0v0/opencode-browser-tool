@@ -7,7 +7,7 @@
     "build": "tsc",
     "dev": "tsc --watch",
     "test": "npm run build && node --test \"tests/unit/*.test.mjs\"",
-    "build:frontend": "cd frontend && npm install && npm run build",
+    "build:frontend": "npm --prefix frontend install && npm --prefix frontend run build",
     "build:electron": "node electron/build.mjs",
     "check:layering": "node scripts/check-layering.mjs",
     "test:ops": "node scripts/run-ops-tests.mjs",

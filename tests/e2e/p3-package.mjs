@@ -229,8 +229,8 @@ async function main() {
     check(uiSelftest.panel === true, "bt-ui://app 的 panel.html 在打包后可加载");
     check(uiSelftest.bridge === true, "preload 桥 window.bt 在打包后可用");
     check(uiSelftest.htmlStatus === 200, "bt-ui://app 返回 200");
-    check(uiSelftest.scriptStatus === 200, "bt-ui://app/index.js（frontend 产物）返回 200");
-    check(Number(uiSelftest.scriptBytes) > 1000, "index.js 内容已读出（非空）");
+    check(uiSelftest.scriptStatus === 200, "bt-ui 入口脚本（assets/index-<hash>.js）返回 200");
+    check(Number(uiSelftest.scriptBytes) > 1000, "入口脚本内容已读出（非空）");
     check(uiSelftest.toolbar === true, "bt-ui://app 的工具栏 DOM 在打包后可加载");
 
     // 3) evaluate：页面上下文可用

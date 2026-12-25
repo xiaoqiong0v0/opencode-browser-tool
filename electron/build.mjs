@@ -5,7 +5,6 @@ import { fileURLToPath } from "url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const outdir = join(here, "dist");
-const staticSource = join(here, "ui", "static");
 
 const common = {
   bundle: true,
@@ -32,8 +31,7 @@ await build({
   outfile: join(outdir, "preload-panel.cjs"),
 });
 
-// 宿主壳静态页（panel.html）；真正的 UI 由 frontend/dist 在运行时经 bt-ui://app 提供。
-await cp(staticSource, join(outdir, "static"), { recursive: true });
+// 宿主 UI 由 Vite 构建产物 frontend/dist 在运行时经 bt-ui://app 提供（不再打包静态页）。
 
 // 窗口图标（Linux BrowserWindow 需显式 icon；随 asar 一起分发）。
 await cp(join(here, "..", "build", "icon.png"), join(outdir, "icon.png"));

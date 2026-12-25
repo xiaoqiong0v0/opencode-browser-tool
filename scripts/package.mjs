@@ -21,8 +21,8 @@ function run(label, command, args, cwd = root) {
 }
 
 function ensureFrontendDeps() {
-  if (!existsSync(join(root, "frontend", "node_modules", "esbuild"))) {
-    throw new Error("frontend 依赖未安装：先执行 npm run build:frontend（或 cd frontend && npm install）");
+  if (!existsSync(join(root, "frontend", "node_modules", "vite", "bin", "vite.js"))) {
+    throw new Error("frontend 依赖未安装：先执行 npm run build:frontend（或 npm --prefix frontend install）");
   }
 }
 
@@ -54,7 +54,12 @@ function sha256(path) {
 try {
   run("electron build", process.execPath, [join(root, "electron", "build.mjs")]);
   ensureFrontendDeps();
-  run("frontend build", process.execPath, [join(root, "frontend", "scripts", "build.mjs")], join(root, "frontend"));
+  run(
+    "frontend build",
+    process.execPath,
+    [join(root, "frontend", "node_modules", "vite", "bin", "vite.js"), "build"],
+    join(root, "frontend"),
+  );
   ensurePluginBuild();
   run(
     "electron-builder",

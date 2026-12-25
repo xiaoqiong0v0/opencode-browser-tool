@@ -1,10 +1,10 @@
-// 地址栏纯逻辑单测(frontend/src/addr-bar.ts)
+// 地址栏纯逻辑单测(frontend/src/lib/addr-bar.ts)
 // 行为契约:失焦时「输入为空 → 恢复当前标签 URL」;输入非空 / 拿不到 URL / 内部新标签页 → 不干预。
 // 直接导入 TS 源(Node 24 默认类型擦除),不起浏览器、不依赖 Tauri。
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { isNewTabUrl, resolveAddrBlurValue } from "../../frontend/src/addr-bar.ts";
+import { isNewTabUrl, resolveAddrBlurValue } from "../../frontend/src/lib/addr-bar.ts";
 
 test("resolveAddrBlurValue: 输入为空 + 有 URL → 返回该 URL(恢复)", () => {
   assert.equal(resolveAddrBlurValue("", "https://example.com/a?b=1"), "https://example.com/a?b=1");

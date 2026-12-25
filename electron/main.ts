@@ -1,14 +1,16 @@
-import { app, Menu, type BrowserWindow } from "electron";
+import { app, Menu, nativeTheme, type BrowserWindow } from "electron";
 import { existsSync, mkdirSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { AppError, BROWSER_CLOSED_MESSAGE } from "./shared/errors.js";
 import { PANEL_CHANGED_CHANNEL, type PanelChangedPayload } from "./shared/ipc.js";
 import { createLogger } from "./shared/logger.js";
 import { recordsSignature } from "./shared/records-signature.js";
+import { themeBackground } from "./shared/theme.js";
 import type { Driver } from "./shared/types.js";
 import { parseArgs, resolveMediaStartup, type MediaConfigFile } from "./main/args.js";
 import { registerWindowIpc } from "./main/ipc.js";
 import { Lifecycle } from "./main/lifecycle.js";
+import { ThemeController } from "./main/theme.js";
 import { createHostWindow } from "./main/window.js";
 import { createOps, type OpsRuntime } from "./ops/index.js";
 import type { UploadRoots } from "./ops/upload.js";
@@ -36,7 +38,6 @@ if (args.userDataDir) {
 }
 
 const dataDir = args.userDataDir || app.getPath("userData");
-const staticDir = join(__dirname, "static");
 
 /**
  * 定位 frontend/dist：打包后在 resources/frontend/dist（extraResources），
@@ -118,6 +119,7 @@ let runtime: WindowRuntime | null = null;
 let windowClosed = false;
 let opening: Promise<WindowRuntime> | null = null;
 let startupError: string | null = null;
+let themeController: ThemeController | null = null;
 let transport: TransportServer | null = null;
 let transportStopped = false;
 /** 上次推送的面板状态签名（面板开关 + 记录集），无变化不重复推。 */
@@ -181,20 +183,50 @@ const lifecycle = new Lifecycle({
   },
 });
 
+/** 自检等待宿主页 React 异步挂载的上限与轮询间隔（ms）。 */
+const SELFTEST_ELEMENT_TIMEOUT_MS = 5000;
+const SELFTEST_ELEMENT_POLL_MS = 50;
+
+/**
+ * 轮询等待宿主页元素挂载（React 异步渲染，did-finish-load 后固定延时不可靠）。
+ * 超时抛出带缺失选择器的明确错误。
+ */
+async function waitForHostElements(win: BrowserWindow, selectors: string[]): Promise<void> {
+  const script = `(async () => {
+    const selectors = ${JSON.stringify(selectors)};
+    const deadline = Date.now() + ${SELFTEST_ELEMENT_TIMEOUT_MS};
+    for (;;) {
+      const missing = selectors.filter((selector) => !document.querySelector(selector));
+      if (missing.length === 0) return { ok: true, missing: [] };
+      if (Date.now() >= deadline) return { ok: false, missing };
+      await new Promise((resolve) => setTimeout(resolve, ${SELFTEST_ELEMENT_POLL_MS}));
+    }
+  })()`;
+  const result = (await win.webContents.executeJavaScript(script, true)) as
+    | { ok?: boolean; missing?: string[] }
+    | null;
+  if (!result?.ok) {
+    const missing = Array.isArray(result?.missing) ? result.missing.join(", ") : selectors.join(", ");
+    throw new Error(`self-test timed out after ${SELFTEST_ELEMENT_TIMEOUT_MS}ms waiting for: ${missing}`);
+  }
+}
+
 /**
  * 打包/asar 自检（`BT_UI_SELFTEST=1`）：在宿主页验证 bt-ui 协议能读到 asar 内的
  * HTML 与脚本（net.fetch(file://app.asar/...）），以及 preload 桥已注入。
+ * Vite 产物入口脚本为 assets/index-<hash>.js，这里从 index.html 解析实际 src 再取。
  */
-async function runUiSelfTest(): Promise<void> {
-  const win = runtime?.win;
-  if (!win || win.isDestroyed()) return;
+async function runUiSelfTestIn(win: BrowserWindow): Promise<void> {
+  if (win.isDestroyed()) return;
   try {
+    await waitForHostElements(win, ["#records", "#btn-annotate", "#guest"]);
     const result = await win.webContents.executeJavaScript(
       `(async () => {
-        const [html, script] = await Promise.all([
-          fetch("bt-ui://app"),
-          fetch("bt-ui://app/index.js"),
-        ]);
+        const html = await fetch("bt-ui://app");
+        const htmlText = await html.text();
+        const match = htmlText.match(/<script[^>]+src=["']([^"']+)["']/i);
+        const scriptUrl = match ? new URL(match[1], "bt-ui://app/").toString() : "bt-ui://app/assets/missing.js";
+        const script = await fetch(scriptUrl);
         const text = await script.text();
         return {
           panel: !!document.getElementById("records"),
@@ -220,10 +252,10 @@ async function runUiSelfTest(): Promise<void> {
   }
 }
 
-async function runOverlaySelfTest(): Promise<void> {
-  const win = runtime?.win;
-  if (!win || win.isDestroyed()) return;
+async function runOverlaySelfTest(win: BrowserWindow): Promise<void> {
+  if (win.isDestroyed()) return;
   try {
+    await waitForHostElements(win, ["#guest", "#bt-overlay"]);
     const result = await win.webContents.executeJavaScript("window.btHost.selfTest()", true);
     process.stdout.write(`[p1-overlay-selftest] ${JSON.stringify(result)}\n`);
   } catch (error) {
@@ -233,24 +265,28 @@ async function runOverlaySelfTest(): Promise<void> {
 
 /** 创建窗口 + Driver + Ops；失败向上抛（启动失败应显式暴露，并清掉半成品窗口）。 */
 async function createRuntime(): Promise<WindowRuntime> {
+  const theme = themeController;
+  if (!theme) throw new Error("theme controller is not initialized");
   const win = createHostWindow({
     preloadPath: join(__dirname, "preload-panel.cjs"),
     title: args.title,
+    backgroundColor: themeBackground(theme.current()),
   });
   try {
     if (process.env.BT_P1_OVERLAY_SELFTEST === "1") {
       win.webContents.once("did-finish-load", () => {
-        setTimeout(() => void runOverlaySelfTest(), 300);
+        void runOverlaySelfTest(win);
       });
     }
     if (process.env.BT_UI_SELFTEST === "1") {
       win.webContents.once("did-finish-load", () => {
-        setTimeout(() => void runUiSelfTest(), 300);
+        void runUiSelfTestIn(win);
       });
     }
     const driver = await createElectronDriver(win, logger, {
       defaultDirectory: join(dataDir, "downloads"),
       initialUrl: "about:blank",
+      theme,
     });
     const ops = createOps(
       {
@@ -335,11 +371,19 @@ async function closeWindow(): Promise<void> {
 app.whenReady().then(async () => {
   // 去掉 Electron 默认菜单栏（File/Edit/View/Window）。
   Menu.setApplicationMenu(null);
-  handleUiProtocol(staticDir, uiAssetsDir);
+  themeController = new ThemeController(nativeTheme);
+  themeController.subscribe((theme) => {
+    const win = runtime?.win;
+    if (win && !win.isDestroyed()) win.setBackgroundColor(themeBackground(theme));
+  });
+  handleUiProtocol(uiAssetsDir);
   registerWindowIpc({
     getApiConfig: () => ({ port: transport?.port ?? 0, token: args.token }),
     // 「打开文件夹」只允许下载目录与历史分组目录（面板传入的路径来自 /api/downloads 快照）。
     getDownloadRoots: () => runtime?.ops.downloads.roots() ?? [],
+    onThemeChange: (mode) => {
+      themeController?.setMode(mode);
+    },
   });
   allowMediaPermissions();
 

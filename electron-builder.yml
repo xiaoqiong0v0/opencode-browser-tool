@@ -1,7 +1,7 @@
 # 2.0 Electron 分发配置：便携 zip（Windows / Linux x64），不签名、不做安装器、不做自动更新。
 #
 # 打包内容：
-#   - app.asar            electron/dist/**（main/preload/static）+ package.json
+#   - app.asar            electron/dist/**（main.cjs / preload-panel.cjs / icon.png）+ package.json
 #   - resources/frontend  frontend/dist（构建产物随包，便于校验与后续复用）
 #
 # 注意：根 package.json 的 `main` 是插件入口（dist/index.js），Electron 应用入口靠
