@@ -29,6 +29,8 @@ files:
 extraResources:
   - from: frontend/dist
     to: frontend/dist
+  - from: build/icon.png
+    to: icon.png
 
 extraMetadata:
   main: electron/dist/main.cjs
@@ -38,6 +40,7 @@ win:
     - target: zip
       arch:
         - x64
+  icon: build/icon.ico
   artifactName: ${productName}-${version}-win-x64.${ext}
   # 便携包：不签名、不改可执行文件元数据（无证书环境也不阻塞）
   signAndEditExecutable: false
@@ -47,6 +50,7 @@ linux:
     - target: zip
       arch:
         - x64
+  icon: build/icon.png
   executableName: bt-shell
   artifactName: ${productName}-${version}-linux-x64.${ext}
   category: Utility

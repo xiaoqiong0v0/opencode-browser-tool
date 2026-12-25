@@ -1,7 +1,12 @@
 import { contextBridge, ipcRenderer, type WebviewTag } from "electron";
 import { createOverlayControl } from "./overlay-control.js";
-import { createHostShot } from "./host-shot.js";
-import { hostPointToPage, pageRectToHost, type GuestOffset, type PageRect } from "./panel-geometry.js";
+import {
+  hostPointToPage,
+  pageRectToHost,
+  type GuestOffset,
+  type HostRect,
+  type PageRect,
+} from "./panel-geometry.js";
 import {
   NOTICE_CHANNEL,
   PANEL_CHANGED_CHANNEL,
@@ -12,12 +17,23 @@ import {
   type TabHostTabRequest,
 } from "../shared/ipc.js";
 import { PAGE_PARTITION } from "../shared/types.js";
+import { FRAME_MODE } from "../shared/frame-mode.js";
 import { recordsSignature } from "../shared/records-signature.js";
 
 type WindowAction = "minimize" | "maximize" | "unmaximize" | "close";
 type EventHandler = (payload: unknown) => void;
 
 const PAGE_HOST_ID = "guest";
+
+/** 尽早把窗口边框模式写到 html[data-frame]，供宿主 CSS/前端按模式切换窗口控件。 */
+function applyFrameMode(): void {
+  const root = document.documentElement;
+  if (root) root.dataset.frame = FRAME_MODE;
+}
+applyFrameMode();
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", applyFrameMode, { once: true });
+}
 /**
  * 保底轮询只用于 tab / 下载这两个没有主进程推送的视图，且仅在存在订阅者时启动。
  * 面板/记录状态由主进程 `PANEL_CHANGED_CHANNEL` 事件驱动，不再定时轮询。
@@ -191,15 +207,30 @@ let lastTabsSignature = "";
 let lastPanelOpen: boolean | null = null;
 let panelOpenState = false;
 const lastDownloadStates = new Map<string, string>();
+/** 首轮轮询只记录已有下载状态,不广播(历史完成项不是「新变化」) */
+let downloadsPrimed = false;
 
-async function getApiConfig(): Promise<ApiConfig> {
-  const next = (await ipcRenderer.invoke("bt:api-config")) as ApiConfig;
-  if (next && next.port > 0) apiConfig = next;
-  return apiConfig ?? (next ?? { port: 0, token: "" });
+/** 首屏可能在 Transport 启动前就发视图 API（端口 0）：有界等待端口就绪。 */
+const API_READY_TIMEOUT_MS = 5000;
+const API_READY_POLL_MS = 100;
+
+async function getApiConfig(waitUntilReady = false): Promise<ApiConfig> {
+  const deadline = Date.now() + API_READY_TIMEOUT_MS;
+  for (;;) {
+    const next = (await ipcRenderer.invoke("bt:api-config")) as ApiConfig;
+    if (next && next.port > 0) {
+      apiConfig = next;
+      return apiConfig;
+    }
+    if (!waitUntilReady || Date.now() >= deadline) {
+      return apiConfig ?? (next ?? { port: 0, token: "" });
+    }
+    await new Promise((resolve) => setTimeout(resolve, API_READY_POLL_MS));
+  }
 }
 
 async function request(path: string, body?: unknown): Promise<unknown> {
-  const config = await getApiConfig();
+  const config = await getApiConfig(true);
   if (!config.port) throw new Error("transport is not ready");
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (config.token) headers["x-bt-token"] = config.token;
@@ -215,7 +246,7 @@ async function request(path: string, body?: unknown): Promise<unknown> {
 
 /**
  * 统一事件契约：订阅者收到的永远是 `{ payload }`（与 `frontend/src/bt-api.ts`
- * 的 `btListen` 声明、`panel-ui.ts` 的监听签名一致）。
+ * 的 `btListen` 声明、前端面板/工具栏/覆盖层的监听签名一致）。
  *
  * 这里必须包装：若直接把原始 payload 交给 handler，所有 `e.payload` 都会是
  * undefined（theme / toolbar / 面板记录全部静默失效）。
@@ -360,6 +391,8 @@ async function pollDownloads(): Promise<void> {
         if (!id || !state) continue;
         if (lastDownloadStates.get(id) === state) continue;
         lastDownloadStates.set(id, state);
+        // 首轮快照里的历史记录不是新事件;后续状态变化才广播给工具栏/面板
+        if (!downloadsPrimed) continue;
         dispatch("downloads-changed", {
           id,
           state,
@@ -368,6 +401,7 @@ async function pollDownloads(): Promise<void> {
         });
       }
     }
+    downloadsPrimed = true;
   } catch {
     // 下载接口不可用时不影响其它视图。
   }
@@ -390,6 +424,7 @@ async function fallbackTick(): Promise<void> {
 
 ipcRenderer.on(PANEL_CHANGED_CHANNEL, (_event, payload: PanelChangedPayload | undefined) => {
   if (typeof payload?.panel_open === "boolean") syncPanelDom(payload.panel_open);
+  if (listeners.has("tabs-changed")) void pollTabs(panelOpenState);
   if (listeners.has("records-changed") || listeners.has("annotate-state")) {
     void refreshPanelState();
   }
@@ -433,9 +468,9 @@ async function tabIndexById(id: number): Promise<number> {
 async function invoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
   switch (command) {
     case "api_token":
-      return (await getApiConfig()).token as unknown as T;
+      return (await getApiConfig(true)).token as unknown as T;
     case "panel_service_port":
-      return (await getApiConfig()).port as unknown as T;
+      return (await getApiConfig(true)).port as unknown as T;
     case "panel_records":
       return (await request("/api/annotate/records", { includeImages: true })) as T;
     case "panel_mode":
@@ -447,8 +482,17 @@ async function invoke<T>(command: string, args: Record<string, unknown> = {}): P
       return true as unknown as T;
     case "panel_clear_records":
       return ((await request("/api/annotate/clear")) as { count: number }).count as unknown as T;
-    case "panel_cmd":
-      return (await request("/api/panel/cmd", { cmd: args.cmd })) as T;
+    case "panel_cmd": {
+      // 1.x 的 panel_cmd 返回布尔值（toolbar/index 前端按 boolean 消费）；
+      // 2.0 ops 返回状态对象，这里按命令归一化，避免前端把对象当真值。
+      const cmd = typeof args.cmd === "string" ? args.cmd : "";
+      const result = (await request("/api/panel/cmd", { cmd })) as Record<string, unknown> | null;
+      if (cmd === "toggle-annotate") return (result?.annotate === true) as unknown as T;
+      if (cmd === "toggle-shot") return (result?.shot === true) as unknown as T;
+      if (cmd === "shot-now") return (result?.captured === true) as unknown as T;
+      if (cmd === "send-all") return (Number(result?.sent ?? 0) > 0) as unknown as T;
+      return result as T;
+    }
     case "panel_show_downloads":
       await request("/api/panel/cmd", { cmd: "show-downloads" });
       dispatch("downloads-view-requested", {});
@@ -466,7 +510,7 @@ async function invoke<T>(command: string, args: Record<string, unknown> = {}): P
       return (await ipcRenderer.invoke("bt:open-dir", target)) as T;
     }
     case "toolbar_state": {
-      const config = await getApiConfig();
+      const config = await getApiConfig(true);
       if (!config.port) throw new Error("transport is not ready");
       const panel = await refreshPanelState();
       const data = (await request("/api/tabs")) as TabSnapshot;
@@ -496,21 +540,29 @@ async function invoke<T>(command: string, args: Record<string, unknown> = {}): P
   }
 }
 
-function emit(event: string, payload?: unknown): Promise<void> {
-  if (event === "overlay-input") {
-    return request("/api/overlay/notify", payload ?? {}).then(() => undefined);
+async function emit(event: string, payload?: unknown): Promise<void> {
+  if (event !== "overlay-input") {
+    dispatch(event, payload);
+    return;
   }
-  dispatch(event, payload);
-  return Promise.resolve();
+  const raw = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+  const type = typeof raw.type === "string" ? raw.type : "";
+  try {
+    const data = await request("/api/overlay/notify", translateOverlayInput(raw));
+    handleOverlayResponse(raw, data);
+  } catch (error) {
+    if (type !== "move") showNotice({ message: String(error), type: "err" });
+  }
 }
 
 /* ------------------------------------------------------------------ */
-/* 宿主覆盖层：批注模式（遮罩 / 悬停高亮 / 点击取元素 / 取消）           */
+/* 宿主覆盖层集成：渲染由 frontend/src/overlay.ts 负责；这里做坐标换算、   */
+/* HTTP 转发与 bt.listen 事件桥（覆盖层 DOM 在主文档，非激活穿透）。        */
 /* ------------------------------------------------------------------ */
 
-const HIGHLIGHT_ID = "bt-annotate-highlight";
 let annotateActive = false;
-let lastHoverAt = 0;
+let shotActive = false;
+let lastHighlight: HostRect | null = null;
 
 /**
  * `#guest` 相对宿主窗口的偏移（运行时取，不写死工具栏高度）。
@@ -523,47 +575,10 @@ function guestOffset(): GuestOffset {
   return { left: rect?.left ?? 0, top: rect?.top ?? 0 };
 }
 
-function ensureHighlight(): HTMLDivElement {
-  const existing = document.getElementById(HIGHLIGHT_ID) as HTMLDivElement | null;
-  if (existing) return existing;
-  const node = document.createElement("div");
-  node.id = HIGHLIGHT_ID;
-  node.style.cssText = [
-    "position:fixed",
-    "z-index:41",
-    "pointer-events:none",
-    "border:2px solid #ffc107",
-    "background:rgba(255,193,7,0.18)",
-    "border-radius:2px",
-    "display:none",
-  ].join(";");
-  document.body.appendChild(node);
-  return node;
-}
-
-function clearHighlight(): void {
-  const node = document.getElementById(HIGHLIGHT_ID) as HTMLDivElement | null;
-  if (node) node.style.display = "none";
-}
-
-/** 页面返回的矩形是页面坐标；绘制在 fixed 覆盖层上必须先加回 guest 偏移。 */
-function drawHighlight(rect: unknown): void {
-  if (!Array.isArray(rect) || rect.length !== 4) {
-    clearHighlight();
-    return;
-  }
-  const pageRect = rect.map((item) => Number(item)) as PageRect;
-  if (pageRect.some((item) => !Number.isFinite(item))) {
-    clearHighlight();
-    return;
-  }
-  const box = pageRectToHost(pageRect, guestOffset());
-  const node = ensureHighlight();
-  node.style.left = `${box.left}px`;
-  node.style.top = `${box.top}px`;
-  node.style.width = `${box.width}px`;
-  node.style.height = `${box.height}px`;
-  node.style.display = "block";
+function guestBounds(): { left: number; top: number; right: number; bottom: number } {
+  const rect = hostContainer()?.getBoundingClientRect();
+  if (!rect) return { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
 }
 
 function setOverlayActive(active: boolean): void {
@@ -572,61 +587,122 @@ function setOverlayActive(active: boolean): void {
   node?.setAttribute("aria-hidden", active ? "false" : "true");
 }
 
-function setAnnotateActive(active: boolean): void {
-  annotateActive = active;
-  if (!active) clearHighlight();
+function toDataUrl(base64: string): string {
+  return base64.startsWith("data:") ? base64 : `data:image/png;base64,${base64}`;
 }
 
-const hostShot = createHostShot({
-  request: (path, body) => request(path, body),
-  notify: (message, type) => showNotice({ message, type }),
-  guestOffset,
-});
+/** 宿主坐标 → 页面坐标（覆盖层点事件）。 */
+function pagePoint(hostX: number, hostY: number): { x: number; y: number } {
+  return hostPointToPage({ x: Number(hostX) || 0, y: Number(hostY) || 0 }, guestOffset());
+}
+
+/** 宿主选区 → 钳制在 guest 内的页面矩形（截图选区）。 */
+function pageSelection(payload: Record<string, unknown>): { x: number; y: number; w: number; h: number } {
+  const offset = guestOffset();
+  const bounds = guestBounds();
+  const hx = Number(payload.x) || 0;
+  const hy = Number(payload.y) || 0;
+  const hw = Number(payload.w) || 0;
+  const hh = Number(payload.h) || 0;
+  const left = Math.max(Math.min(hx, hx + hw), bounds.left);
+  const top = Math.max(Math.min(hy, hy + hh), bounds.top);
+  const right = Math.min(Math.max(hx, hx + hw), bounds.right);
+  const bottom = Math.min(Math.max(hy, hy + hh), bounds.bottom);
+  return {
+    x: Math.round(left - offset.left),
+    y: Math.round(top - offset.top),
+    w: Math.round(Math.max(0, right - left)),
+    h: Math.round(Math.max(0, bottom - top)),
+  };
+}
+
+/** 把宿主覆盖层输入转成页面坐标口径的 /api/overlay/notify 载荷。 */
+function translateOverlayInput(payload: Record<string, unknown>): Record<string, unknown> {
+  const type = typeof payload.type === "string" ? payload.type : "";
+  if (type === "move" || type === "click" || type === "right" || type === "mask-click") {
+    const point = pagePoint(Number(payload.x), Number(payload.y));
+    return { ...payload, x: point.x, y: point.y };
+  }
+  if (type === "shot-select") return { ...payload, ...pageSelection(payload) };
+  if (type === "shot-full") {
+    const bounds = guestBounds();
+    return { ...payload, w: Math.round(bounds.right - bounds.left), h: Math.round(bounds.bottom - bounds.top) };
+  }
+  return payload;
+}
+
+/** 处理覆盖层 notify 响应：高亮重绘 / 批注弹框 / 截图预览回写。 */
+function handleOverlayResponse(payload: Record<string, unknown>, data: unknown): void {
+  const type = typeof payload.type === "string" ? payload.type : "";
+  const result = (data ?? {}) as {
+    hit?: { rect?: unknown; selector?: unknown };
+    record?: { image?: unknown; selector?: unknown; index?: unknown };
+  };
+  if (type === "move") {
+    const rect = result.hit?.rect;
+    const pageRect = Array.isArray(rect) && rect.length === 4 ? (rect.map((item) => Number(item)) as PageRect) : null;
+    if (!pageRect || pageRect.some((item) => !Number.isFinite(item))) {
+      lastHighlight = null;
+      dispatch("overlay-redraw", { rects: [], marks: [] });
+      return;
+    }
+    const box = pageRectToHost(pageRect, guestOffset());
+    lastHighlight = box;
+    dispatch("overlay-redraw", {
+      rects: [{ x: box.left, y: box.top, w: box.width, h: box.height, color: 0xffc107 }],
+      marks: [],
+    });
+    return;
+  }
+  if (type === "click") {
+    const selector =
+      typeof result.record?.selector === "string"
+        ? result.record.selector
+        : typeof result.hit?.selector === "string"
+          ? result.hit.selector
+          : "";
+    if (selector) {
+      dispatch("overlay-note-input", { x: Number(payload.x) || 0, y: Number(payload.y) || 0, selector });
+    }
+    return;
+  }
+  if (type === "shot-select" || type === "shot-full" || type === "shot-now") {
+    const image = result.record?.image;
+    if (typeof image === "string" && image.length > 0) {
+      dispatch("overlay-shot-preview", { dataUrl: toDataUrl(image) });
+    }
+    return;
+  }
+  if (type === "shot-save" || type === "shot-cancel" || type === "shot-send") {
+    dispatch("overlay-shot-preview-hide", null);
+    return;
+  }
+  if (type === "right" || type === "cancel") {
+    dispatch("overlay-note-pop-hide", null);
+  }
+}
 
 function installOverlayAnnotate(): void {
   on("annotate-state", (event) => {
     const state = (event as { payload?: { annotate?: unknown; shot?: unknown } | null }).payload;
-    const annotate = state?.annotate === true;
-    const shot = state?.shot === true;
-    setAnnotateActive(annotate);
-    // 批注与截图互斥：进入截图模式时批注高亮必须收起，反之亦然。
-    hostShot.setActive(shot);
-    // 覆盖层在任一拦截模式激活（截图模式需要宿主选区框与鼠标拦截）。
-    setOverlayActive(annotate || shot);
+    annotateActive = state?.annotate === true;
+    shotActive = state?.shot === true;
+    const mode = annotateActive ? "annotate" : shotActive ? "shot" : "none";
+    if (mode === "none") {
+      lastHighlight = null;
+      dispatch("overlay-redraw", { rects: [], marks: [] });
+      dispatch("overlay-note-pop-hide", null);
+      dispatch("overlay-shot-preview-hide", null);
+    }
+    // 先让覆盖层切模式，再切 active（避免等待 active 的外部逻辑抢跑到旧模式）。
+    dispatch("overlay-mode", mode);
+    setOverlayActive(mode !== "none");
+    document.getElementById("bt-overlay")?.setAttribute("data-mode", mode);
   });
 
-  window.addEventListener("mousemove", (event) => {
-    if (!annotateActive) return;
-    const now = Date.now();
-    if (now - lastHoverAt < 80) return;
-    lastHoverAt = now;
-    // 宿主坐标 → 页面坐标（减去 guest 偏移）后再做命中测试。
-    const point = hostPointToPage({ x: event.clientX, y: event.clientY }, guestOffset());
-    void request("/api/overlay/notify", { type: "move", x: point.x, y: point.y })
-      .then((data) => drawHighlight((data as { hit?: { rect?: unknown } } | null)?.hit?.rect))
-      .catch(() => clearHighlight());
-  });
-
-  window.addEventListener("click", (event) => {
-    if (!annotateActive) return;
-    const point = hostPointToPage({ x: event.clientX, y: event.clientY }, guestOffset());
-    void request("/api/overlay/notify", { type: "click", x: point.x, y: point.y })
-      .then((data) => {
-        const raw = data as { record?: { index?: unknown } } | null;
-        const index = Number(raw?.record?.index);
-        if (Number.isInteger(index)) showNotice({ message: `已添加批注 #${index}`, type: "ok" });
-      })
-      .catch((error) => showNotice({ message: String(error), type: "err" }));
-  });
-
-  window.addEventListener("contextmenu", (event) => {
-    if (!annotateActive && !hostShot.isActive()) return;
-    event.preventDefault();
-    void request("/api/overlay/mode", { mode: "none" }).catch(() => {});
-  });
-
+  // 批注/截图模式下 Escape 由宿主兜底退出（覆盖层右键走 overlay-input/right）。
   window.addEventListener("keydown", (event) => {
-    if ((!annotateActive && !hostShot.isActive()) || event.key !== "Escape") return;
+    if ((!annotateActive && !shotActive) || event.key !== "Escape") return;
     void request("/api/overlay/mode", { mode: "none" }).catch(() => {});
   });
 }
@@ -634,6 +710,7 @@ function installOverlayAnnotate(): void {
 contextBridge.exposeInMainWorld("btHost", {
   overlay,
   selfTest,
+  lastHighlight: () => lastHighlight,
   window: {
     minimize: () => windowControl("minimize"),
     maximize: () => windowControl("maximize"),

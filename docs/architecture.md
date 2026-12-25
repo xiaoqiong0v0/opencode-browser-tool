@@ -364,7 +364,7 @@ spawn → 传 token / dataDir / viewRoot → 等 ready → 注册 notify
 
 **不做**：连接层错误后自动重开、关闭后隐式复活、后台定时轮询页面、用 UI 存活状态判断业务状态。
 
-## 7. 分发与回退
+## 7. 分发
 
 | 项 | 2.0 口径 |
 | --- | --- |
@@ -374,14 +374,6 @@ spawn → 传 token / dataDir / viewRoot → 等 ready → 注册 notify
 | 旁文件 | 与可执行文件同目录；记录 `tag` / `asset` / `sha256` / `size` / `downloadedAt` / `sourceUrl` / `runtime` |
 | 版本策略 | 产物 tag 与插件版本的推导规则以 `package.json` 和 Release 流程为真源；文档不写死版本号 |
 | 本地开发 | 优先 `BT_SHELL_PATH`；其次本地构建目录；最后下载缓存 |
-| 回退 | 保留最后一版 Tauri 外壳的可执行文件；插件用 `BT_SHELL_PATH` 指向它即可回退（协议不变，UI 形态不同） |
-
-**回退边界**：
-
-- 回退只保证**协议兼容**（命令、HTTP 包络、notify、旁文件），不保证 UI 视觉与平台行为一致。
-- 回退前必须退出当前 Electron 实例；Windows 上可执行文件被占用时不能替换。
-- 回退不迁移 2.0 新产生的数据；会话数据目录按原样保留，由旧外壳自行忽略不认识的字段。
-- 回退演练必须写入验收：用 `BT_SHELL_PATH` 指向旧外壳，至少跑通「启动 / 查询状态 / 截图 / 关闭」四条。
 
 ## 8. 扩展点
 
@@ -417,5 +409,4 @@ spawn → 传 token / dataDir / viewRoot → 等 ready → 注册 notify
 - [ ] Windows / Linux 同一命令走同一 Driver 路径；无平台引擎分支。
 - [ ] 页面无注入桥；console/network 事件全部来自 CDP/Electron 事件。
 - [ ] 关闭/删除会话不自动重开；下载历史在退出前落盘。
-- [ ] 回退演练：`BT_SHELL_PATH` 指旧外壳，四条基础命令通过。
 - [ ] 命令条数与清单以 `COMMANDS` 为真源，文档不另行维护数字。

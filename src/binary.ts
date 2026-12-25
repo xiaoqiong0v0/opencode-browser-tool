@@ -13,7 +13,7 @@
 //! - 原子：下载到 `.part` → sha256 校验 → 解压到临时目录 → `rename` 替换目标目录（旧目录先改名为备份）
 //! - 并发：同进程共享 Promise；跨进程用 `<triple>/electron.lock`（持有期间每 60s touch 续期，未过期则等待复用，
 //!   超 10 分钟无心跳才视为陈旧锁可接管）
-//! - 回退：旧 Tauri 外壳的可执行文件**不删除**；`BT_SHELL_PATH` 仍最高优先；`BT_SHELL_VERSION` 可指定旧 tag
+//! - 环境覆盖：`BT_SHELL_PATH` 指定本地构建/自建二进制（最高优先）；`BT_SHELL_VERSION` 覆盖发布 tag
 //! - 旁文件：保留未知旧字段，新增 `runtime: "electron"` 与 `archive`
 //!
 //! 环境变量：BT_SHELL_PATH / BT_SHELL_NO_DOWNLOAD / BT_SHELL_DOWNLOAD_BASE / BT_SHELL_VERSION
@@ -47,7 +47,7 @@ import { extractZip } from "./util/unzip.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-/** 当前分发的运行时类型（写入旁文件；与旧 Tauri 外壳区分） */
+/** 当前分发的运行时类型（写入旁文件；用于区分 1.x 运行时） */
 export const RUNTIME = "electron" as const;
 /** 默认下载根（不含 `/v<version>/<asset>`），可用 BT_SHELL_DOWNLOAD_BASE 覆盖 */
 const DEFAULT_DOWNLOAD_BASE = "https://github.com/xiaoqiong0v0/opencode-browser-tool/releases/download";
@@ -199,7 +199,7 @@ export function cachedSidecarPath(): string {
   return resolve(cachedRuntimeDir(), SIDECAR_NAME);
 }
 
-/** 旧 Tauri 外壳的旁文件路径（仅用于迁移旧字段，不再写入） */
+/** 1.x 布局的旁文件路径（仅用于迁移旧字段，不再写入） */
 function legacySidecarPath(): string {
   return resolve(getPluginDataDir(), localTriple(), SIDECAR_NAME);
 }

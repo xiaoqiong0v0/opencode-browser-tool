@@ -1,5 +1,5 @@
-import { app, type BrowserWindow } from "electron";
-import { mkdirSync, writeFileSync } from "fs";
+import { app, Menu, type BrowserWindow } from "electron";
+import { existsSync, mkdirSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { AppError, BROWSER_CLOSED_MESSAGE } from "./shared/errors.js";
 import { PANEL_CHANGED_CHANNEL, type PanelChangedPayload } from "./shared/ipc.js";
@@ -28,7 +28,7 @@ if (args.userDataDir) {
   try {
     app.setPath("userData", args.userDataDir);
     mkdirSync(args.userDataDir, { recursive: true });
-    // 与旧外壳兼容的排查文件；只落盘，不打印内容。
+    // 兼容历史布局的排查文件；只落盘，不打印内容。
     writeFileSync(join(args.userDataDir, "bt-auth-token"), args.token, "utf8");
   } catch (error) {
     logger.warn("prepare user data dir failed", error);
@@ -37,6 +37,20 @@ if (args.userDataDir) {
 
 const dataDir = args.userDataDir || app.getPath("userData");
 const staticDir = join(__dirname, "static");
+
+/**
+ * 定位 frontend/dist：打包后在 resources/frontend/dist（extraResources），
+ * dev 模式在仓库根 frontend/dist（直接跑 electron/dist/main.cjs）。
+ */
+function resolveUiAssetsDir(): string {
+  const candidates = [
+    join(process.resourcesPath, "frontend", "dist"),
+    join(__dirname, "..", "..", "frontend", "dist"),
+  ];
+  return candidates.find((dir) => existsSync(dir)) ?? candidates[1];
+}
+
+const uiAssetsDir = resolveUiAssetsDir();
 const mediaStartup = resolveMediaStartup(args, dataDir);
 
 /**
@@ -179,11 +193,12 @@ async function runUiSelfTest(): Promise<void> {
       `(async () => {
         const [html, script] = await Promise.all([
           fetch("bt-ui://app"),
-          fetch("bt-ui://app/panel-ui.js"),
+          fetch("bt-ui://app/index.js"),
         ]);
         const text = await script.text();
         return {
           panel: !!document.getElementById("records"),
+          toolbar: !!document.getElementById("btn-annotate"),
           bridge: !!window.bt,
           htmlStatus: html.status,
           scriptStatus: script.status,
@@ -318,7 +333,9 @@ async function closeWindow(): Promise<void> {
 }
 
 app.whenReady().then(async () => {
-  handleUiProtocol(staticDir);
+  // 去掉 Electron 默认菜单栏（File/Edit/View/Window）。
+  Menu.setApplicationMenu(null);
+  handleUiProtocol(staticDir, uiAssetsDir);
   registerWindowIpc({
     getApiConfig: () => ({ port: transport?.port ?? 0, token: args.token }),
     // 「打开文件夹」只允许下载目录与历史分组目录（面板传入的路径来自 /api/downloads 快照）。

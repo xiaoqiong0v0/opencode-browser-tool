@@ -51,6 +51,38 @@
       .fold-btn:hover { background: var(--btn-hover); }
       #tabs { display: flex; align-items: center; gap: 4px; overflow-x: auto; flex: 0 1 auto; margin-bottom: 0; }
       #tabs::-webkit-scrollbar { height: 0; }
+      /* 折叠态:隐藏溢出标签(不显示横向滚动条),由展开箭头打开标签列表 */
+      #tab-row.folded #tabs { overflow-x: hidden; }
+      #tab-expand[hidden] { display: none; }
+      #tab-expand.open { background: var(--btn-hover); }
+      /* 标签列表下拉:绝对定位在箭头下方,可超出工具栏高度;主题沿用工具栏变量 */
+      #tab-list {
+        position: absolute; z-index: 5;
+        min-width: 180px; width: max-content; max-width: min(320px, calc(100vw - 16px));
+        max-height: min(320px, calc(100vh - 88px));
+        margin: 0; padding: 4px; overflow-y: auto;
+        display: flex; flex-direction: column; gap: 2px;
+        background: var(--bg); color: var(--fg);
+        border: 1px solid var(--border); border-radius: 8px;
+        box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+        -webkit-app-region: no-drag;
+      }
+      #tab-list[hidden] { display: none; }
+      #tab-list .tab-item {
+        flex-shrink: 0; display: flex; align-items: center; gap: 6px;
+        height: 26px; padding: 0 8px; border-radius: 5px;
+        color: var(--btn-fg); cursor: pointer;
+      }
+      #tab-list .tab-item:hover { background: var(--btn-hover); }
+      #tab-list .tab-item.active { background: var(--btn-bg); color: var(--fg); }
+      #tab-list .tab-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #tab-list .tab-item-close {
+        flex-shrink: 0; width: 15px; height: 15px; line-height: 1;
+        border-radius: 3px; color: var(--btn-fg);
+        display: inline-flex; align-items: center; justify-content: center;
+      }
+      #tab-list .tab-item-close:hover { background: #e81123; color: #fff; }
+      #tab-list .tab-item-close svg { width: 12px; height: 12px; }
       /* 可拖动空白:占满标签行剩余空间,用于无标题栏窗口拖动 */
       #drag-zone { flex: 1; align-self: stretch; min-width: 48px; }
       /* 标签:高度撑满,flex column 布局(tab-top 三元素 + tab-link 连接条) */
@@ -183,9 +215,8 @@
   </head>
   <body>
     <div id="tab-row" data-tauri-drag-region>
-      <div id="tab-scroll-left" class="fold-btn" title="更多标签"><i data-lucide="chevron-left"></i></div>
       <div id="tabs"></div>
-      <div id="tab-scroll-right" class="fold-btn" title="更多标签"><i data-lucide="chevron-right"></i></div>
+      <div id="tab-expand" class="fold-btn" title="展开标签列表" role="button" aria-label="展开标签列表" aria-haspopup="listbox" aria-expanded="false" hidden><i data-lucide="chevron-down"></i></div>
       <div id="btn-add" title="新建标签"><i data-lucide="plus"></i></div>
       <div id="drag-zone" data-tauri-drag-region></div>
       <div id="win-btns">
@@ -193,6 +224,7 @@
         <div id="win-max" class="win-btn" title="最大化"><i data-lucide="square"></i></div>
         <div id="win-close" class="win-btn" title="关闭"><i data-lucide="x"></i></div>
       </div>
+      <div id="tab-list" role="listbox" aria-label="标签列表" hidden></div>
     </div>
     <div id="nav-row">
       <div id="btn-back" class="nav-btn" title="后退"><i data-lucide="arrow-left"></i></div>

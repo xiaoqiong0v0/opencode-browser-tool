@@ -16,7 +16,7 @@ import {
   X,
   createIcons,
 } from "lucide";
-import { btInvoke, btListen } from "./bt-api";
+import { btEmit, btInvoke, btListen } from "./bt-api";
 import type { AnnotationRecord } from "./types";
 import { applyTheme, getTheme, initTheme, saveTheme } from "./theme";
 import { decideDownloadsChanged } from "./download-events";
@@ -85,6 +85,7 @@ interface PanelDoms {
   btnDownloadDirOpen: HTMLButtonElement;
   downloadDirMsg: HTMLDivElement;
   records: HTMLDivElement;
+  recordsCount: HTMLSpanElement;
   dlList: HTMLDivElement;
   dlCount: HTMLSpanElement;
   btnViewRecords: HTMLButtonElement;
@@ -121,6 +122,8 @@ class Panel {
 
   /** 当前生效的下载目录(来自 `/api/download-dir`;用作「打开文件夹」的兜底) */
   private downloadDir = "";
+  /** 上次广播给工具栏的「下载视图是否打开」状态(去重,避免重复 emit) */
+  private lastDownloadsViewOpen = false;
 
   constructor() {
     this.doms = {
@@ -135,6 +138,7 @@ class Panel {
       btnDownloadDirOpen: document.getElementById("btn-download-dir-open") as HTMLButtonElement,
       downloadDirMsg: document.getElementById("download-dir-msg") as HTMLDivElement,
       records: document.getElementById("records") as HTMLDivElement,
+      recordsCount: document.getElementById("records-count") as HTMLSpanElement,
       dlList: document.getElementById("dl-list") as HTMLDivElement,
       dlCount: document.getElementById("dl-count") as HTMLSpanElement,
       btnViewRecords: document.getElementById("btn-view-records") as HTMLButtonElement,
@@ -174,6 +178,7 @@ class Panel {
         // 每次打开面板都取一次最新下载目录(配置页输入框预填值)
         void this.loadDownloadDir();
       }
+      this.syncDownloadViewState();
     });
     // 面板重新可见时立即刷新一次(与 1s 定时器互补)
     document.addEventListener("visibilitychange", () => {
@@ -311,6 +316,20 @@ class Panel {
     if (which !== "ai") this.resetClearConfirm();
     // 切到配置页时拉一次最新下载目录(输入框始终预填当前生效值)
     if (which === "config") void this.loadDownloadDir();
+    this.syncDownloadViewState();
+  }
+
+  /** 当前是否正打开着「下载」视图(面板开 + AI 页 + 下载视图) */
+  private isDownloadsViewOpen(): boolean {
+    return this.panelOpen && this.activeTab === "ai" && this.activeView === "downloads";
+  }
+
+  /** 把下载视图开关同步给工具栏(打开即清未读;打开期间新事件不累加未读) */
+  private syncDownloadViewState(): void {
+    const open = this.isDownloadsViewOpen();
+    if (open === this.lastDownloadsViewOpen) return;
+    this.lastDownloadsViewOpen = open;
+    void btEmit("downloads-view-state", { open });
   }
 
   /**
@@ -335,6 +354,7 @@ class Panel {
       // 离开记录视图时离开「清空」二次确认态
       this.resetClearConfirm();
     }
+    this.syncDownloadViewState();
   }
 
   /**
@@ -443,6 +463,7 @@ class Panel {
   private render(): void {
     const el = this.doms.records;
     el.innerHTML = "";
+    this.doms.recordsCount.textContent = String(this.records.length);
     // 「清空」仅在有条目时可点(与列表状态保持一致);空列表同时复位二次确认态
     this.doms.btnClearRecords.disabled = this.records.length === 0;
     if (this.records.length === 0) {
@@ -456,6 +477,7 @@ class Panel {
     for (const r of this.records) {
       const item = document.createElement("div");
       item.className = "rec";
+      item.setAttribute("data-index", String(r.index));
       const head = document.createElement("div");
       head.className = "rec-head";
       const tag = document.createElement("span");

@@ -7,7 +7,7 @@
  *       发送只标记未发送并进入 drain 队列 → 截图裁剪图写回记录 →
  *       list_records（/api/annotate/records）仍能读到已发送记录与截图 base64。
  *
- * 面板 UI 由宿主页 `panel-ui.js` 渲染；清空二次确认/推送刷新用 CDP 连宿主
+ * 面板 UI 由 frontend 真实页面（宿主壳内 index.js / overlay.js）渲染；清空二次确认/推送刷新用 CDP 连宿主
  * target 真实驱动（独立调试端口，仅测试用）。
  */
 import assert from "node:assert/strict";
@@ -295,14 +295,10 @@ async function main() {
       `window.dispatchEvent(new MouseEvent('mousemove', { clientX: ${guestLeft} + 80, clientY: ${guestTop} + 80 }))`,
     );
     await hostUi.waitFor(
-      "document.getElementById('bt-annotate-highlight')?.style.display === 'block'",
+      "typeof window.btHost?.lastHighlight === 'function' && window.btHost.lastHighlight() !== null",
       "host annotate highlight is drawn on hover",
     );
-    const highlight = await hostUi.evaluate(`(() => {
-      const node = document.getElementById('bt-annotate-highlight');
-      return { left: parseFloat(node.style.left), top: parseFloat(node.style.top),
-               width: parseFloat(node.style.width), height: parseFloat(node.style.height) };
-    })()`);
+    const highlight = await hostUi.evaluate("window.btHost.lastHighlight()");
     check(
       Math.abs(highlight.left - (guestLeft + 40)) <= 1 && Math.abs(highlight.top - (guestTop + 40)) <= 1,
       `highlight rect includes the guest offset: ${JSON.stringify(highlight)} vs guest ${guestLeft}/${guestTop}`,
@@ -431,6 +427,10 @@ async function main() {
     // 只改图、备注不变：面板缩略图必须刷新（记录签名包含 image，不能只看 index/type/note）。
     const shotRow = `document.querySelector('.rec[data-index="${id(shot.record)}"] .rec-thumb')`;
     await hostUi.waitFor(`${shotRow} !== null`, "host panel renders the screenshot thumbnail");
+    await hostUi.waitFor(
+      `String(${shotRow}?.getAttribute('src')).includes(${JSON.stringify(CROP_PNG_BASE64)})`,
+      "host panel thumbnail shows the cropped image",
+    );
     check(
       String(await hostUi.evaluate(`${shotRow}?.getAttribute('src')`)).includes(CROP_PNG_BASE64),
       "host panel thumbnail shows the cropped image",
@@ -468,7 +468,9 @@ async function main() {
     })()`);
     await api("/api/overlay/mode", { mode: "shot" });
     await hostUi.waitFor(
-      "document.getElementById('bt-overlay')?.classList.contains('active') === true && window.__btShotActive === true",
+      "document.getElementById('bt-overlay')?.classList.contains('active') === true" +
+        " && document.getElementById('bt-overlay')?.getAttribute('data-mode') === 'shot'" +
+        " && window.__btShotActive === true",
       "host overlay activates in shot mode",
     );
     const drag = (fromX, fromY, toX, toY) =>
@@ -482,9 +484,16 @@ async function main() {
         return true;
       })()`);
     await drag(guestLeft + 40, guestTop + 40, guestLeft + 240, guestTop + 140);
-    await hostUi.waitFor("document.getElementById('bt-shot-preview') !== null", "host shot preview opens after a drag");
+    // 1.x 语义：框选后双击选区确认截图（overlay.ts 的 dblclick → shot-select）。
+    await hostUi.evaluate(
+      `window.dispatchEvent(new MouseEvent('dblclick', { clientX: ${guestLeft} + 140, clientY: ${guestTop} + 90, bubbles: true, button: 0 }))`,
+    );
+    await hostUi.waitFor(
+      "document.getElementById('shot-preview')?.classList.contains('show') === true",
+      "host shot preview opens after a drag",
+    );
     const previewImg = await hostUi.evaluate(
-      "document.getElementById('bt-shot-preview')?.querySelector('img')?.getAttribute('src') || ''",
+      "document.getElementById('shot-img')?.getAttribute('src') || ''",
     );
     check(String(previewImg).startsWith("data:image/png;base64,iVBOR"), "shot preview shows the cropped PNG");
     const previewRecord = (await api("/api/annotate/records", {}))
@@ -492,12 +501,15 @@ async function main() {
       .find((item) => item.type === "screenshot");
     check(previewRecord !== undefined, "host drag creates a screenshot record through shot-select");
     await hostUi.evaluate(`(() => {
-      const box = document.getElementById('bt-shot-preview');
-      box.querySelector('textarea').value = 'host shot note';
-      box.querySelectorAll('button')[0].click();
+      const box = document.getElementById('shot-preview');
+      box.querySelector('#shot-note').value = 'host shot note';
+      box.querySelector('#shot-save').click();
       return true;
     })()`);
-    await hostUi.waitFor("document.getElementById('bt-shot-preview') === null", "shot preview closes after save");
+    await hostUi.waitFor(
+      "document.getElementById('shot-preview')?.classList.contains('show') === false",
+      "shot preview closes after save",
+    );
     const savedShot = (await api("/api/annotate/records", {})).find((item) => item.index === previewRecord.index);
     check(savedShot?.note === "host shot note", "host shot save writes the note back to the record");
     await api("/api/overlay/mode", { mode: "none" });

@@ -4,7 +4,7 @@ opencode 插件：**2.0 单引擎 Electron / Chromium** 浏览器外壳 + 零注
 
 > 架构演进：V1-V3 使用 Playwright 注入式面板（存在弹框类元素无法批注的问题）；V4 改为 Rust Shell + 原始调试协议；V5 迁移到 Tauri 2 多 Webview；**2.0 改为 Electron / Chromium 单引擎**（`<webview>` 宿主 + CDP/原生输入，见 [docs/architecture.md](./docs/architecture.md)、[ADR-0001](./docs/adr/0001-electron-runtime.md) 与 [docs/implementation.md](./docs/implementation.md)）。
 >
-> 2.0 的安装/二进制获取、回退与已知差异见下文；命令覆盖与 P4 验收结果见 [docs/implementation.md](./docs/implementation.md#10-p4-验收20-收口)。
+> 2.0 的安装/二进制获取与已知差异见下文；命令覆盖与 P4 验收结果见 [docs/implementation.md](./docs/implementation.md#10-p4-验收20-收口)。
 
 ## 安装
 
@@ -34,9 +34,6 @@ Release **zip**（约 150 MiB，解压后约 350 MiB，随 Electron 版本变化
   （旧版旁文件）、可执行文件被截断或 `BT_SHELL_VERSION` 指向另一 tag 时才进入校验 / 重下流程。
 - **并发**：同进程共享 Promise，跨进程用 `<triple>/electron.lock`（持锁期间每 60 秒刷新 mtime 心跳；
   超过 10 分钟无心跳才视为陈旧锁可接管，慢网长下载不会被误接管）。
-- **回退**：旧 Tauri 外壳的可执行文件不会被删除，两种方式（详见 [docs/implementation.md](./docs/implementation.md#103-回退演练e2e-p4-r1r4)）：
-  - `BT_SHELL_PATH=<旧 exe 绝对路径>`：最高优先，直接 spawn，不下载、不替换（推荐）；
-  - `BT_SHELL_VERSION=<旧 tag>`：按该 tag 重新下载 zip 并替换运行时目录（先退出 opencode，避免 Windows 文件锁）。
 - **镜像 / 代理**：`BT_SHELL_DOWNLOAD_BASE` 覆盖下载根；下载优先用系统 `curl`（自动遵循
   `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`），直连失败时回退 Node `fetch`。
 - **完整性 ≠ 来源认证**：`SHA256SUMS` 只保证 zip 与清单一致（防传输损坏 / 半截文件），**不是签名**、不证明
@@ -545,7 +542,7 @@ cd .. && npm run build
 ## 文档
 
 - [docs/architecture.md](./docs/architecture.md) — **2.0 架构契约**（Electron/Chromium 单引擎、五层边界、可检查规则）
-- [docs/adr/0001-electron-runtime.md](./docs/adr/0001-electron-runtime.md) — ADR-0001：运行时选型、备选方案与回退
+- [docs/adr/0001-electron-runtime.md](./docs/adr/0001-electron-runtime.md) — ADR-0001：运行时选型、备选方案与否决原因、不做双轨
 - [docs/implementation.md](./docs/implementation.md) — 2.0 实现说明（会话隔离、Transport、Ops、Driver、UI、分发）
 - [docs/ASYNC.md](./docs/ASYNC.md) — 异步/并发交互点清单
 - [docs/linux-support.md](./docs/linux-support.md) — 1.x 档案（Tauri/WebKitGTK），仅迁移对照

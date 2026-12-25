@@ -381,6 +381,7 @@ Driver 是唯一引擎入口，内部同时封装 CDP 与 Electron 原生会话�
 - 视图可以缓存展示状态，但业务真源在 Ops/Transport；刷新/重连后以服务端为准。
 - 面板/覆盖层的请求按请求 id 采纳最新结果；慢响应回来直接丢弃，不覆盖新状态。
 - 覆盖层的命中测试由 Driver 提供 `elementFromPoint` 语义；覆盖层只拿结果，不执行 CDP。
+- 工具栏标签过多时折叠：隐藏溢出标签（不显示横向滚动条）并显示展开箭头；点箭头在下方弹出标签列表（标题、激活高亮、关闭按钮，可滚动、可超出工具栏高度），点选条目切到该标签并收起，Esc 或点外部收起；不溢出时隐藏箭头。
 
 ## 7. 分发与版本
 
@@ -393,8 +394,7 @@ Driver 是唯一引擎入口，内部同时封装 CDP 与 Electron 原生会话�
 | 并发 | 同进程共享 Promise；跨进程锁（持锁每 60s 心跳续期）；10 分钟无心跳的陈旧锁可接管；抢不到则有界等待复用 |
 | 旁文件 | 与可执行文件同目录；固定路径就地覆盖，不按插件版本建目录；记录 tag/asset/sha256/size/executableSize/downloadedAt/sourceUrl/runtime |
 | 版本 | 产物只挂在对应发布 tag；插件版本到二进制 tag 的推导以发布流程为准；文档不写死 |
-| 本地开发 | `BT_SHELL_PATH` 优先；其次本地构建目录；最后下载缓存；选中的路径与来源写日志 |
-| 回退 | `BT_SHELL_PATH` 指向最后一版 Tauri 外壳；协议兼容，UI 形态不同 |
+| 本地开发 | `BT_SHELL_PATH` 指定本地构建/自建二进制（最高优先）；其次本地构建目录；最后下载缓存；`BT_SHELL_VERSION` 覆盖发布 tag；选中的路径与来源写日志 |
 
 **Windows 文件锁**：插件持有外壳可执行文件期间不能替换二进制；部署新版本必须先退出 opencode，确认子进程退出后再替换。构建失败不要依赖旧产物。
 
@@ -423,7 +423,6 @@ Driver 是唯一引擎入口，内部同时封装 CDP 与 Electron 原生会话�
 | 解压 | 纯 Node（`zlib` 流式 inflate；中央目录取大小/偏移）；支持 stored/deflate；拒绝绝对路径与 `..`；单条目/总量上限按**实际写出字节**计数（超限即中止并删半截文件），并校验实际字节数 = 声明值 |
 | 替换 | 解压到同盘 `<triple>/.extract-<pid>-<ts>` → 找可执行文件所在根 → 旧运行时改名为备份 → `rename` 新目录 → 删备份（失败回滚；删不掉只记日志，启动时清理遗留 `.old-*`） |
 | 旁文件 | `<triple>/electron/bt-shell.version.json`；保留旧旁文件未知字段，`runtime`/`archive`/`executable`/`executableSize` 为 2.0 新增 |
-| 回退 | 旧 Tauri 可执行文件与旧旁文件不删除；`BT_SHELL_PATH` 最高优先；`BT_SHELL_VERSION` 可指定旧 tag（tag 变化触发重下） |
 
 **asar 加载**：`bt-ui://` 协议仍用 `net.fetch(file://<staticDir>)`；`staticDir` 位于 `app.asar` 内。打包后由
 `BT_UI_SELFTEST=1` 在宿主页 `fetch("bt-ui://app")` / `fetch("bt-ui://app/panel-ui.js")` 并检查 `window.bt`，
@@ -443,7 +442,6 @@ Driver 是唯一引擎入口，内部同时封装 CDP 与 Electron 原生会话�
 | UI | 视图 API 契约测试 | 不出现 CDP 符号；刷新后状态一致 |
 | 分层 | `npm run check:layering` | R1–R8 零命中 |
 | 平台 | Windows / Linux smoke | 启动、查询、截图、标签、下载、注入、关闭全通过 |
-| 回退 | 旧外壳演练 | 四条基础命令通过 |
 
 **测试可信度红线**：不写假测试、不改测试迁就实现。Ops 单测必须真的换掉 Driver；UI 测试不得靠截图「看起来对」代替契约断言。
 
@@ -482,47 +480,20 @@ Driver 是唯一引擎入口，内部同时封装 CDP 与 Electron 原生会话�
 | `p2-batch3b` | 52 | 5.89s |
 | `p2-batch4`（拖拽/触摸） | 27 | ~4s |
 | `p3-package`（`--rebuild`） | 16 | 62.95s |
-| `p4-rollback`（1.16.0 旧外壳） | 9 | 3.66s |
 
 - `p3-package` 产物：`release/bt-shell-1.16.0-win-x64.zip`，146.63 MiB，sha256 `7c740f5e…add0e`。
-- `p2-batch3b` 的「面板缩略图刷新」断言存在竞态：首轮在 `shot-save` 后只等元素出现、未等 `src` 更新，偶发 1 次失败；随后两轮均 52 断言全过。属测试时序鲁棒性问题（不是产品逻辑回归），已记入 10.5。
+- `p2-batch3b` 的「面板缩略图刷新」断言存在竞态：首轮在 `shot-save` 后只等元素出现、未等 `src` 更新，偶发 1 次失败；随后两轮均 52 断言全过。属测试时序鲁棒性问题（不是产品逻辑回归），已记入 10.4。
 
-### 10.3 回退演练（E2E-P4-R1..R4）
-
-脚本：`tests/e2e/p4-rollback.mjs`。用 1.16.0 的旧 Tauri 外壳跑四条基础命令，全部通过：
-
-| 步骤 | 断言 |
-| --- | --- |
-| R1 | `/api/status` HTTP 200 且 `open=true` |
-| R2 | `evaluate` 返回 3；`typeof window === "object"` |
-| R3 | `screenshot` 返回 `mime=image/png`、base64 以 `iVBORw0K` 开头 |
-| R4 | `close` 返回 `closed=true`，且旧外壳进程退出（1.16.0 的 `/api/close` 语义） |
-
-**本机取证**：`~/.opencode/plugins-data/opencode-browser-tool/x86_64-pc-windows-msvc/bt-shell.exe` 实际是 **1.14.0**（ProductVersion 0.14.0），不是 1.16.0；1.16.0 用 `rust/target-v112/release/bt-shell.exe`（ProductVersion 0.16.0，sha256 与 v1.16.0 发布资产 `9f99d43b…` 一致）。脚本按 ProductVersion 自动挑选 1.16.0 候选。
-
-**回退步骤（两种方式）**
-
-1. **`BT_SHELL_PATH`（最高优先，推荐）**：设为旧 exe 的绝对路径。插件直接 spawn 该文件，不下载、不替换；旧 Tauri 可执行文件与旧旁文件都不删除。
-   ```powershell
-   $env:BT_SHELL_PATH = "<旧 exe 绝对路径>"
-   ```
-   验证：`node tests/e2e/p4-rollback.mjs`（会读取 `BT_SHELL_PATH`）。
-2. **`BT_SHELL_VERSION`（走下载/替换）**：设为旧 tag（形如 `1.16.0`，不带 `v`）。插件按 `bt-shell-<triple>.zip` 拉取该 tag 的资产，解压到 `<pluginDataDir>/<triple>/electron/` 后 spawn；`BT_SHELL_DOWNLOAD_BASE` 可指向镜像，`BT_SHELL_NO_DOWNLOAD=1` 可禁网。
-   ```powershell
-   $env:BT_SHELL_VERSION = "1.16.0"
-   ```
-   **注意**：Windows 上运行中的 exe 被实例占用时目录 rename 会失败，部署/回退前先退出 opencode 并确认子进程已退出；不要依赖旧产物。
-
-### 10.4 命令覆盖（55 条）
+### 10.3 命令覆盖（55 条）
 
 脚本：`scripts/check-command-coverage.mjs`（真源：`src/index.ts` 的 `COMMANDS` 与 `electron/shared/types.ts` 的 `OPS_COMMANDS`）。
 
 - Tool 命令：**55**；Ops 已实现：**47**；映射到 Ops：**47**；非 Ops（router/视图/插件本地）：**8**；不支持白名单：**0**。
 - 差集（未实现 / 多余）：**空**。退出码 0。
 
-### 10.5 已知差异
+### 10.4 已知差异
 
-| 项 | 2.0 | 1.16.0（回退态） |
+| 项 | 2.0 | 1.x（Tauri） |
 | --- | --- | --- |
 | `close` | 只关窗、进程保留，需 `open_window` 重开 | `/api/close` 退出进程 |
 | `evaluate` | 支持 `await Promise` | 不保证等待 Promise |

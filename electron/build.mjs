@@ -32,24 +32,10 @@ await build({
   outfile: join(outdir, "preload-panel.cjs"),
 });
 
-await build({
-  ...common,
-  entryPoints: [join(here, "ui", "preload-overlay.ts")],
-  outfile: join(outdir, "preload-overlay.cjs"),
-});
-
+// 宿主壳静态页（panel.html）；真正的 UI 由 frontend/dist 在运行时经 bt-ui://app 提供。
 await cp(staticSource, join(outdir, "static"), { recursive: true });
 
-// 宿主面板 UI：渲染进程脚本，单独打包成浏览器 IIFE（不走 node 平台）。
-await build({
-  bundle: true,
-  platform: "browser",
-  format: "iife",
-  target: "es2020",
-  sourcemap: false,
-  logLevel: "info",
-  entryPoints: [join(here, "ui", "panel-ui.ts")],
-  outfile: join(outdir, "static", "panel-ui.js"),
-});
+// 窗口图标（Linux BrowserWindow 需显式 icon；随 asar 一起分发）。
+await cp(join(here, "..", "build", "icon.png"), join(outdir, "icon.png"));
 
 console.log(`electron build complete: ${outdir}`);

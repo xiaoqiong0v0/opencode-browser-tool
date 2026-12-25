@@ -3,7 +3,7 @@
 //   annotate: 点击元素 → 弹批注输入框
 //   shot:     双击截全屏 / 拖动框选截区域 → 预览工具栏(说明/取消/保存/发送)
 import { createIcons, Check, Send, X } from "lucide";
-import { btEmit } from "./bt-api";
+import { btEmit, btListen } from "./bt-api";
 import type { AnnotationMark, HighlightRect, OverlayApi } from "./types";
 import { initTheme } from "./theme";
 
@@ -96,6 +96,8 @@ class OverlayRenderer implements OverlayApi {
         }
         return;
       }
+      // 单窗口宿主里 window 同时承载工具栏/面板:非批注模式不产生 move 上报
+      if (this.mode !== "annotate") return;
       // 批注弹框打开:暂停元素选取高亮(外部已半透明遮罩)
       if (notePopVisible()) return;
       const now = performance.now();
@@ -204,6 +206,8 @@ class OverlayRenderer implements OverlayApi {
       }
     });
     window.addEventListener("contextmenu", (e) => {
+      // 非覆盖层模式放行宿主原生菜单(工具栏/面板右键不被吞掉)
+      if (this.mode === "none" && !maskVisible() && !notePopVisible()) return;
       e.preventDefault();
       void btEmit("overlay-input", { type: "right", x: e.clientX, y: e.clientY });
     });
@@ -364,6 +368,7 @@ class OverlayRenderer implements OverlayApi {
       }
     });
     const done = () => {
+      if (!shotPreviewVisible()) return;
       // 框选完成:临时选区确认(最小 20px)
       if (this.cropTemp && this.cropTemp.w >= 20 && this.cropTemp.h >= 20) {
         this.cropSel = this.cropTemp;
@@ -692,10 +697,39 @@ function toRgba(color: number, alpha: number): string {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
-// 挂载到 window:Rust eval 调用
+// 挂载到 window(调试/兼容旧 eval 调用);2.0 宿主经 btListen 事件驱动同类方法
 const api = new OverlayRenderer();
 (window as unknown as { __btOverlay: OverlayApi }).__btOverlay = api;
+
+/**
+ * 宿主 preload 事件桥:模式/高亮/批注弹框/截图预览由宿主转发到这里。
+ *
+ * 单窗口宿主里覆盖层是宿主 DOM 的一部分,preload 处于隔离世界,不能直接读
+ * 页面的 `window.__btOverlay`,因此统一走 window.bt 的 listen 事件通道。
+ */
+async function bindHostBridge(): Promise<void> {
+  await btListen<OverlayMode>("overlay-mode", (e) => api.setMode(e.payload));
+  await btListen<{ rects: HighlightRect[]; marks: AnnotationMark[] }>("overlay-redraw", (e) => {
+    const rects = Array.isArray(e.payload?.rects) ? e.payload.rects : [];
+    const marks = Array.isArray(e.payload?.marks) ? e.payload.marks : [];
+    api.redraw(rects, marks);
+  });
+  await btListen<{ x: number; y: number; selector: string }>("overlay-note-input", (e) => {
+    api.showNoteInput(Number(e.payload?.x) || 0, Number(e.payload?.y) || 0, String(e.payload?.selector ?? ""));
+  });
+  await btListen<{ dataUrl: string }>("overlay-shot-preview", (e) => {
+    api.showShotPreview(String(e.payload?.dataUrl ?? ""));
+  });
+  await btListen("overlay-shot-preview-hide", () => api.hideShotPreview());
+  await btListen("overlay-note-pop-hide", () => api.hideNotePop());
+  await btListen<{ show: boolean }>("overlay-mask", (e) => {
+    if (e.payload?.show) api.showMask();
+    else api.hideMask();
+  });
+}
+
 // lucide 图标替换(批注弹框 ✕/✓、截图工具栏 ✕/✓/发送),key 需用 PascalCase
 createIcons({ icons: { X, Check, Send } });
+void bindHostBridge();
 void initTheme();
 console.log("[overlay] ready");
