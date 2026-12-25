@@ -384,6 +384,7 @@ class TabbedDriver implements Driver, TabDriver {
       id: entry.id,
       url: entry.contents.getURL() || "about:blank",
       title: entry.contents.getTitle() || "",
+      loading: !entry.contents.isDestroyed() && entry.contents.isLoading(),
       active: index === this.active,
     }));
   }

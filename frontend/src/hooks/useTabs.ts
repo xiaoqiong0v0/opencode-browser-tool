@@ -9,6 +9,7 @@ export interface TabItem {
   title: string;
   icon: string;
   errored?: boolean;
+  loading?: boolean;
 }
 
 /** 工具栏状态（toolbar_state / tabs-changed 载荷） */
@@ -47,6 +48,7 @@ function normalizeToolbarState(raw: unknown): ToolbarState | null {
       title: typeof item.title === "string" ? item.title : "",
       icon: typeof item.icon === "string" ? item.icon : "",
       errored: item.errored === true,
+      loading: item.loading === true,
     };
   });
   return {

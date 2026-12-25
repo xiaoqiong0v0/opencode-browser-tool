@@ -27,7 +27,7 @@ import { clear, fill, hover, pressKey, scroll, scrollToElement, select, typeText
 import { createInjectStore, type InjectStore } from "./inject.js";
 import { createLogStore, type LogsConfig, type LogStore } from "./logs.js";
 import { fakeAudio, fakeVideo, type MediaStartup } from "./media.js";
-import { goBack, goForward, navigate, reload } from "./navigate.js";
+import { goBack, goForward, navigate, reload, stop } from "./navigate.js";
 import { screenshot } from "./screenshot.js";
 import { clickAndSwitchTab, closeTab, listTabs, newTab, switchTab } from "./tabs.js";
 import { swipe, tap, touch } from "./touch.js";
@@ -161,6 +161,7 @@ export function createOps(context: OpsContext, options: OpsOptions = {}): OpsRun
     "go-back": (_args, timeoutMs, signal) => goBack(driver, timeoutMs, signal),
     "go-forward": (_args, timeoutMs, signal) => goForward(driver, timeoutMs, signal),
     reload: (_args, timeoutMs, signal) => reload(driver, timeoutMs, signal),
+    stop: () => stop(driver),
     resize: (args, timeoutMs, signal) => resize(driver, args, timeoutMs, signal),
     "set-device": (args) => setDevice(driver, args),
     "custom-user-agent": (args) => customUserAgent(driver, args),

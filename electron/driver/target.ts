@@ -114,6 +114,10 @@ class ElectronHistory implements HistoryDriver {
     this.contents.reload();
     return { url: this.contents.getURL() };
   }
+
+  async stop(): Promise<void> {
+    if (!this.contents.isDestroyed()) this.contents.stop();
+  }
 }
 
 /** 文件输入原语：选择器 → 节点 → 挂载本机文件。 */

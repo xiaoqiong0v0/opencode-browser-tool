@@ -427,6 +427,10 @@ class FakeHistory implements HistoryDriver {
     this.record("history.reload", undefined);
     return { url: this.url };
   }
+
+  async stop(): Promise<void> {
+    this.record("history.stop", undefined);
+  }
 }
 
 class FakeDownloads implements DownloadDriver {

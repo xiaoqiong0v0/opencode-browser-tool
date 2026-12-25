@@ -73,6 +73,7 @@ const COMMAND_ROUTES: Record<string, OpsCommand> = {
   "/api/go-back": "go-back",
   "/api/go-forward": "go-forward",
   "/api/reload": "reload",
+  "/api/stop": "stop",
   // P2 第三批 A：窗口 / 设备 / 注入 / 媒体
   "/api/resize": "resize",
   "/api/device": "set-device",

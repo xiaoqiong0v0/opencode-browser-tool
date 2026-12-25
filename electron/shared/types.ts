@@ -186,6 +186,8 @@ export interface TabInfo {
   title: string;
   icon?: string;
   errored?: boolean;
+  /** 该标签是否正在加载（工具栏刷新按钮据此显示停止按钮）。 */
+  loading?: boolean;
   active: boolean;
 }
 
@@ -216,6 +218,8 @@ export interface HistoryDriver {
   back(opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<{ url?: string }>;
   forward(opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<{ url?: string }>;
   reload(opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<{ url?: string }>;
+  /** 停止当前加载（工具栏刷新按钮在加载中变为停止按钮）。 */
+  stop(): Promise<void>;
 }
 
 export type DownloadState = "progress" | "completed" | "failed" | "canceled";
@@ -537,6 +541,7 @@ export const OPS_COMMANDS = [
   "go-back",
   "go-forward",
   "reload",
+  "stop",
   "resize",
   "set-device",
   "custom-user-agent",

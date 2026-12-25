@@ -143,6 +143,16 @@ function createTab(payload: TabHostCreateRequest): void {
   view.setAttribute("allowpopups", "true");
 
   container.appendChild(view);
+  // 加载/导航/标题变化时立即刷新工具栏状态（刷新按钮的加载态、地址栏、标题）。
+  const refreshTabs = (): void => {
+    if (listeners.has("tabs-changed")) void pollTabs(panelOpenState);
+  };
+  view.addEventListener("did-start-loading", refreshTabs);
+  view.addEventListener("did-stop-loading", refreshTabs);
+  view.addEventListener("did-navigate", refreshTabs);
+  view.addEventListener("did-navigate-in-page", refreshTabs);
+  view.addEventListener("page-title-updated", refreshTabs);
+  view.addEventListener("did-fail-load", refreshTabs);
   view.setAttribute("src", payload.url || "about:blank");
   tabs.set(payload.tabId, view);
 }
@@ -348,7 +358,7 @@ function on(event: string, handler: EventHandler): () => void {
 }
 
 interface TabSnapshot {
-  tabs: Array<{ id: number; url: string; title: string; icon?: string; errored?: boolean; active: boolean }>;
+  tabs: Array<{ id: number; url: string; title: string; icon?: string; errored?: boolean; loading?: boolean; active: boolean }>;
 }
 
 function tabsPayload(data: TabSnapshot, panelOpen: boolean): Record<string, unknown> {
@@ -361,6 +371,7 @@ function tabsPayload(data: TabSnapshot, panelOpen: boolean): Record<string, unkn
       title: tab.title,
       icon: tab.icon ?? "",
       errored: tab.errored === true,
+      loading: tab.loading === true,
     })),
     active,
     panel_open: panelOpen,
@@ -599,6 +610,8 @@ async function invoke<T>(command: string, args: Record<string, unknown> = {}): P
       return (await request("/api/go-forward")) as T;
     case "toolbar_reload":
       return (await request("/api/reload")) as T;
+    case "toolbar_stop":
+      return (await request("/api/stop")) as T;
     case "toolbar_toggle_panel":
       return ((await request("/api/panel/cmd", { cmd: "toggle" })) as { panel_open: boolean }).panel_open as unknown as T;
     case "toolbar_close_panel":

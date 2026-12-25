@@ -161,5 +161,11 @@ export async function reload(
   };
 }
 
+/** stop：停止当前标签的加载（工具栏刷新按钮在加载中变为停止按钮）。 */
+export async function stop(driver: Driver): Promise<Json> {
+  await driver.history.stop();
+  return { stopped: true };
+}
+
 /** 测试/内部复用的 URL 规整。 */
 export { normalizeUrl };
